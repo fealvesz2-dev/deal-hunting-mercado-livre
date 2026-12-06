@@ -13,6 +13,7 @@ O resultado mínimo da primeira versão (v0.1.0) é uma tabela processada com os
   - Coletor ao vivo (`scripts/collect_ofertas.py`) via cliente MCP (`scripts/mcp_chrome_client.py`) e extrator DOM (`scripts/extract_poly_cards.js`), com pausa padrão de `--delay 2.0` segundos entre páginas, detecção diferenciada de `/web-risk-verification/logged` (mantendo a aba aberta para resolução manual) e opção `--process`.
   - Processador offline (`scripts/process_ofertas.py`) com limpeza, deduplicação por `id_anuncio`, validação de consistência e amostra arbitrária para auditoria manual.
   - Suíte de testes específica de `/ofertas` (`tests/run_tests.py` + `tests/test_ofertas_navegacao.py` + `tests/README.md`) com comprovação visual no terminal, validando autenticação, paginação, abrangência completa (`48` orgânicos por página + patrocinados) e lotes salvos em `data/raw/` e `data/processed/`.
+  - Evolução modular em cascata *fail-fast* da suíte (`tests/cascade_context.py` + `tests/run_tests.py` com padrão `--pages 3` e artefatos em `data/tests/`): Feature 1 isolada (`tests/test_f1_conexao_mcp.py`, `--feature f1`) validando conexão Chrome MCP (`--autoConnect`), ferramentas obrigatórias e sessão autenticada antes das etapas seguintes.
 
 ## Próximo Passo Imediato
 Consolidar a janela histórica dos últimos 7 dias a partir das coletas diárias em `data/processed/` e definir os critérios de análise/ranqueamento das melhores ofertas para a próxima versão.

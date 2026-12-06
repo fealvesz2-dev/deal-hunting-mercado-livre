@@ -8,6 +8,7 @@
 - Pipeline completo de extração e processamento de `/ofertas`: `scripts/collect_ofertas.py` (navegação ao vivo via Chrome MCP `--autoConnect`, `--delay 2.0`, detecção de `/web-risk-verification/logged`), `scripts/extract_poly_cards.js`, `scripts/mcp_chrome_client.py` e `scripts/process_ofertas.py` (CSV de 19 colunas com deduplicação e validação automática).
 - Suíte de testes específica para `/ofertas` (`tests/run_tests.py`, `tests/test_ofertas_navegacao.py`, `tests/README.md`) com comprovação visual no terminal, validação de abrangência (`48` orgânicos/página) e amostra arbitrária para conferimento manual.
 - Coletas de 10 páginas validadas em `data/raw/` e `data/processed/`.
+- Suíte modular em cascata *fail-fast* iniciada com a Feature 1 (`tests/test_f1_conexao_mcp.py` e `tests/cascade_context.py`), persistência de artefatos de teste em `data/tests/` e suporte a `--feature f1` com padrão `--pages 3` em `tests/run_tests.py`.
 
 ### Alterado
 - Configuração do MCP `chrome-devtools` (`.agent/plugins/chrome-devtools/mcp_config.json` e `.codex/config.toml`) atualizada com `--autoConnect` para anexação à instância local do Chrome autenticada, validando paginação de ofertas (páginas 1 a 3) e páginas de produto sem bloqueio anti-bot.
