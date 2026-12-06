@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.1.0] - Em desenvolvimento
+## [0.1.0] - 2026-12-06
 ### Adicionado
 - Estrutura inicial AI-ready do repositório (Antigravity + Codex).
 - Plugin nativo do workspace para o MCP `chrome-devtools` (`.agent/plugins/chrome-devtools/`) e espelho em `.codex/config.toml`, com conexão e inspeção da página de ofertas do Mercado Livre validadas.
@@ -16,12 +16,14 @@
 - Feature 6 de testes (`tests/test_f6_e2e_auditoria.py`) fechando a cascata *fail-fast* `F1 → F6` em sessão única de produção, validando rastreabilidade 1:1 `raw → CSV`, abrangência consolidada com detecção de páginas degradadas (fallback sem preço `"no Pix"` nos orgânicos via coluna `Pix(Org)`), amostra automática de `3%` dos cards explorados e artefatos em `data/tests/f6/`, com padrão da suíte atualizado para `--pages 5`.
 - Detecção e retry automático de páginas degradadas (fallback sem preço `"no Pix"` nos orgânicos) em `scripts/collect_ofertas.py` (`count_pix_organic_cards`, `is_degraded_pix_page`, flag `--max-retries` com padrão `2` respeitando `--delay`, metadados `pix_organic_cards`/`degraded_retries_used`/`degraded_recovered` e telemetria `degraded_retries_by_page`).
 - Feature 7 de testes (`tests/test_f7_retry_degradada.py`) fechando a cascata *fail-fast* `F1 → F7`, com validação determinística offline (mocks) dos 5 cenários de detecção/retry de páginas degradadas em `scripts/collect_ofertas.py`, exibição da telemetria ao vivo `degraded_retries_by_page`, suporte a `--feature f7`/`--upto f7` e artefatos em `data/tests/f7/`.
+- Documentação principal preenchida em `README.md` com objetivo da v0.1.0, pré-requisitos (`--autoConnect`), estrutura do repositório, comandos de coleta/processamento e guia rápido da suíte `F1 → F7`.
 
 ### Alterado
 - Configuração do MCP `chrome-devtools` (`.agent/plugins/chrome-devtools/mcp_config.json` e `.codex/config.toml`) atualizada com `--autoConnect` para anexação à instância local do Chrome autenticada, validando paginação de ofertas (páginas 1 a 3) e páginas de produto sem bloqueio anti-bot.
 
 ### Corrigido
 - Critério de abrangência orgânica em `tests/test_ofertas_navegacao.py` e `tests/run_tests.py` ajustado para faixa `45..48` orgânicos por página (mantendo a exigência de `total_cards == grid_items_count`), refletindo variações naturais da grade do Mercado Livre.
+- Higiene técnica para fechamento da v0.1.0: removidos 4 imports não utilizados (`ruff`) e aplicados 3 ajustes de tipagem estática (`mypy`) em `tests/`, além da atualização dos comandos e instruções offline em `tests/README.md` e `GEMINI.md`.
 
 ### Removido
 - Arquivo `.agent/mcp.json`, substituído pelo plugin nativo do workspace.
