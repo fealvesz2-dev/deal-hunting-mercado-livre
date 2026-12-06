@@ -54,6 +54,27 @@ Executar a cascata **F1 → F2** (reaproveitando o snapshot da F1):
 python tests/run_tests.py --upto f2
 ```
 
+### Feature 3 (F3): Navegação Multi-Página e Controle de Ritmo (`/ofertas`)
+Executar apenas a Feature 3 isolada ao vivo (padrão `--pages 3`, `--delay 2.0`; salva artefato em `data/tests/f3/`):
+```powershell
+python tests/run_tests.py --feature f3
+```
+
+Ou com mais páginas (ex.: 10 páginas):
+```powershell
+python tests/run_tests.py --feature f3 --pages 10 --delay 2.0
+```
+
+Ou via `unittest` diretamente:
+```powershell
+python -m unittest tests/test_f3_navegacao_paginacao.py -v
+```
+
+Executar a cascata **F1 → F2 → F3** em **sessão única de produção** (1 única permissão no Chrome e 1 única passagem pelas páginas `1..N`, com validação *fail-fast*):
+```powershell
+python tests/run_tests.py --upto f3
+```
+
 ### Artefatos de Teste (`data/tests/`)
 Cada execução ao vivo salva o snapshot/relatório bruto da feature no diretório dedicado `data/tests/<feature>/` (ex.: `data/tests/f1/f1_conexao_mcp_YYYY-MM-DD_HHMMSS.json`), sem sobrescrever arquivos existentes e sem poluir `data/raw/`.
 

@@ -47,20 +47,51 @@ def collect_ofertas_live(
     save_raw: bool = True,
     raw_dir: Path | None = None,
     on_page_collected: Callable[[int, int, dict[str, Any]], None] | None = None,
+    telemetry: dict[str, Any] | None = None,
 ) -> tuple[list[tuple[str, dict[str, Any]]], str]:
     """Abre uma aba dedicada no Chrome local (--autoConnect) e coleta paginas de /ofertas."""
     extract_fn = load_extract_script(REPO_ROOT)
     snapshots: list[tuple[str, dict[str, Any]]] = []
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M")
     target_raw_dir = raw_dir or (REPO_ROOT / "data" / "raw")
+    target_home_url = "https://www.mercadolivre.com.br/ofertas#nav-header"
 
+    t_start = time.perf_counter()
+    t_connect_s = 0.0
+    t_new_page_s = 0.0
+    t_eval_s = 0.0
+    page_timestamps: list[float] = []
+
+    if telemetry is not None:
+        telemetry.update(
+            {
+                "target_url": target_home_url,
+                "tools": [],
+                "page_id": None,
+                "tab_closed": False,
+                "blocked": False,
+                "page_intervals_s": [],
+                "timings": {},
+            }
+        )
+
+    t0_connect = time.perf_counter()
     with ChromeDevToolsMcpClient(auto_connect=True) as client:
-        page_id = client.new_page("https://www.mercadolivre.com.br/ofertas#nav-header")
+        t_connect_s = round(time.perf_counter() - t0_connect, 3)
+        if telemetry is not None:
+            telemetry["tools"] = client.list_tools()
+
+        t0_page = time.perf_counter()
+        page_id = client.new_page(target_home_url)
+        t_new_page_s = round(time.perf_counter() - t0_page, 3)
+        if telemetry is not None:
+            telemetry["page_id"] = page_id
+
         keep_tab_open = False
         try:
             for p in range(1, pages + 1):
                 target_url = (
-                    "https://www.mercadolivre.com.br/ofertas#nav-header"
+                    target_home_url
                     if p == 1
                     else f"https://www.mercadolivre.com.br/ofertas?page={p}"
                 )
@@ -70,15 +101,25 @@ def collect_ofertas_live(
                     nav_text = client.navigate_page(page_id, target_url)
                     if any(m in nav_text.lower() for m in BLOCKED_URL_MARKERS):
                         keep_tab_open = True
+                        if telemetry is not None:
+                            telemetry["blocked"] = True
                         raise AntiBotChallengeError(p, nav_text.splitlines()[-1][:300])
 
+                t0_eval = time.perf_counter()
                 snap = client.evaluate_script(page_id, extract_fn, wait_for_stable_dom=True)
+                if p == 1:
+                    t_eval_s = round(time.perf_counter() - t0_eval, 3)
+
                 meta = snap.setdefault("meta", {})
                 meta["navigation_delay_seconds"] = delay
                 url_now = str(meta.get("url") or "")
                 if any(m in url_now.lower() for m in BLOCKED_URL_MARKERS):
                     keep_tab_open = True
+                    if telemetry is not None:
+                        telemetry["blocked"] = True
                     raise AntiBotChallengeError(p, url_now)
+
+                page_timestamps.append(time.perf_counter())
 
                 label = f"live_ofertas_p{p:02d}"
                 if save_raw:
@@ -101,8 +142,22 @@ def collect_ofertas_live(
             if not keep_tab_open:
                 try:
                     client.close_page(page_id)
+                    if telemetry is not None:
+                        telemetry["tab_closed"] = True
                 except Exception:
                     pass
+
+    if telemetry is not None:
+        telemetry["page_intervals_s"] = [
+            round(page_timestamps[i] - page_timestamps[i - 1], 3)
+            for i in range(1, len(page_timestamps))
+        ]
+        telemetry["timings"] = {
+            "t_connect_s": t_connect_s,
+            "t_new_page_s": t_new_page_s,
+            "t_eval_s": t_eval_s,
+            "t_total_s": round(time.perf_counter() - t_start, 3),
+        }
 
     mode_label = (
         f"AO VIVO em /ofertas ({pages} paginas, delay={delay:.1f}s, salvo em data/raw/ofertas_ml_{stamp}_p*.json)"
