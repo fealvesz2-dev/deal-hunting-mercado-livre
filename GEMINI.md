@@ -13,6 +13,7 @@ Automatizar a pesquisa, extração e estruturação de ofertas publicadas nos ú
 - **Branches:** `main` estável; tarefas isoladas em branches (`feat/`, `fix/`, `docs/`).
 - **Arquivos compartilhados:** Não editar `docs/CONTEXT.md` nem `CHANGELOG.md` em sessões paralelas; atualizar apenas na `main` após o merge.
 - **GitHub**: publicação do versionamento git no projeto https://github.com/fealvesz2-dev/deal-hunting-mercado-livre.git
+- **Merge e publicação após aprovação:** Toda vez que uma alteração for testada e validada pelo agente e pelo usuário, resultando em aprovação conforme o comportamento esperado, realizar o merge na `main`, atualizar `docs/CONTEXT.md` e `CHANGELOG.md` (quando aplicável) e publicar no GitHub (`git push origin main`).
 
 ## Mapa do Projeto
 - Estado atual e próximo passo: `docs/CONTEXT.md`
