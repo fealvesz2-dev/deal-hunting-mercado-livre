@@ -62,6 +62,10 @@ from test_f7_retry_degradada import (  # noqa: E402
     TestF7RetryPaginaDegradada,
     run_f7_retry_validation,
 )
+from test_f8_paginacao_dinamica import (  # noqa: E402
+    TestF8PaginacaoDinamica,
+    run_f8_pagination_validation,
+)
 from test_ofertas_navegacao import (  # noqa: E402
     MAX_ORGANIC_PER_PAGE,
     MIN_ORGANIC_PER_PAGE,
@@ -890,6 +894,103 @@ def run_f7_stage(
     return f7_data, result, elapsed
 
 
+def print_f8_report(
+    f8_data: dict[str, Any], result: VisualTestResult, elapsed: float
+) -> None:
+    """Exibe relatorio visual da Feature 8 (Descoberta Dinamica de Paginacao)."""
+    passed = result.testsRun - len(result.failures) - len(result.errors)
+    overall_status = "APROVADO" if result.wasSuccessful() else "REPROVADO"
+    payload = f8_data["payload"]
+    scenarios = payload.get("scenarios", {})
+    dyn = scenarios.get("dynamic_default", {})
+    exp = scenarios.get("explicit_override", {})
+    cap = scenarios.get("explicit_capped", {})
+    fb = scenarios.get("fallback_next_url", {})
+    sp = scenarios.get("single_page", {})
+
+    print()
+    print_line("=")
+    print("  FEATURE 8 (F8) - DESCOBERTA DINAMICA DE PAGINACAO (/OFERTAS)")
+    print_line("=")
+    print(
+        f"  Status F8    : [{overall_status}]  "
+        f"({passed}/{result.testsRun} testes aprovados em {elapsed:.2f}s)"
+    )
+    print(f"  Origem       : {payload.get('source')}")
+    print(f"  Artefato     : {f8_data['artifact_path']}")
+    print_line("-")
+
+    print("\n[CHECKLIST F8]")
+    for rec in result.records:
+        tag = "[OK]   " if rec["status"] == "OK" else f"[{rec['status']}]"
+        print(f"  {tag} {rec['name']}")
+        if rec["doc"]:
+            print(f"           -> {rec['doc']}")
+        if rec["detail"]:
+            print(f"           ! Detalhe: {rec['detail']}")
+
+    print("\n[CENARIOS DETERMINISTICOS VALIDADOS (F8)]")
+    print(
+        f"  Dinamico     : coletadas={dyn.get('pages_collected')} | "
+        f"modo={dyn.get('telemetry', {}).get('pagination_mode')} | "
+        f"resumo={(dyn.get('summaries') or ['-'])[0]}"
+    )
+    print(
+        f"  Explicito    : coletadas={exp.get('pages_collected')} | "
+        f"modo={exp.get('telemetry', {}).get('pagination_mode')} | "
+        f"resumo={(exp.get('summaries') or ['-'])[0]}"
+    )
+    print(
+        f"  Teto (Cap)   : coletadas={cap.get('pages_collected')} | "
+        f"capped={cap.get('telemetry', {}).get('pages_capped_to_detected')} | "
+        f"resumo={(cap.get('summaries') or ['-'])[0]}"
+    )
+    print(
+        f"  Fallbacks    : next_url={fb.get('pages_collected')} pags | "
+        f"single_page={sp.get('pages_collected')} pag"
+    )
+
+    if payload.get("source") == "cascade_from_f1_f7":
+        live = payload.get("live_pagination", {})
+        print("\n[TELEMETRIA AO VIVO DE PAGINACAO]")
+        print(f"  Resumo       : {live.get('formatted_summary', '-')}")
+        print(
+            f"  Detalhes     : total_detectado={live.get('total_pages_detected')} | "
+            f"fonte={live.get('pagination_source')} | "
+            f"modo={live.get('pagination_mode')} | "
+            f"coletadas={live.get('pages_collected')}/{live.get('pages_planned')}"
+        )
+    print_line("=")
+
+
+def run_f8_stage(
+    live_telemetry: dict[str, Any] | None = None,
+    live_first_snapshot: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], VisualTestResult, float] | None:
+    """Executa F8 (validacao deterministica de paginacao dinamica + telemetria ao vivo)."""
+    t0 = time.perf_counter()
+    try:
+        f8_data = run_f8_pagination_validation(
+            live_telemetry=live_telemetry,
+            live_first_snapshot=live_first_snapshot,
+        )
+    except Exception as exc:
+        print()
+        print_line("=")
+        print("  TESTE F8 (PAGINACAO DINAMICA) [ERRO]")
+        print_line("=")
+        print(f"  Erro: {exc}")
+        print_line("=")
+        return None
+
+    TestF8PaginacaoDinamica.LIVE_F8_RESULT = f8_data
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestF8PaginacaoDinamica)
+    result = VisualTestResult()
+    suite.run(result)
+    elapsed = time.perf_counter() - t0
+    return f8_data, result, elapsed
+
+
 def run_f1_validation_from_session(
     telemetry: dict[str, Any], first_snapshot: dict[str, Any]
 ) -> tuple[dict[str, Any], VisualTestResult, float]:
@@ -983,13 +1084,13 @@ def main() -> int:
     )
     parser.add_argument(
         "--feature",
-        choices=["f1", "f2", "f3", "f4", "f5", "f6", "f7"],
+        choices=["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"],
         default=None,
         help="Executa apenas a feature especificada de forma isolada.",
     )
     parser.add_argument(
         "--upto",
-        choices=["f1", "f2", "f3", "f4", "f5", "f6", "f7"],
+        choices=["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"],
         default=None,
         help="Executa a cascata de testes desde F1 ate a feature especificada.",
     )
@@ -1204,6 +1305,15 @@ def main() -> int:
         print_f7_report(f7_data, f7_result, f7_elapsed)
         return 0 if f7_result.wasSuccessful() else 1
 
+    if args.feature == "f8":
+        print("\n[F8] Executando Feature 8 isolada (offline): Descoberta Dinamica de Paginacao...")
+        f8_outcome = run_f8_stage(live_telemetry=None, live_first_snapshot=None)
+        if f8_outcome is None:
+            return 1
+        f8_data, f8_result, f8_elapsed = f8_outcome
+        print_f8_report(f8_data, f8_result, f8_elapsed)
+        return 0 if f8_result.wasSuccessful() else 1
+
     f1_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
     f2_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
     f3_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
@@ -1227,7 +1337,12 @@ def main() -> int:
         f1_summary, f2_summary, f3_summary = cascade_out
         f3_data = f3_summary[0]
 
-        total_stages = 6 if args.upto == "f6" else 7
+        if args.upto == "f6":
+            total_stages = 6
+        elif args.upto == "f7":
+            total_stages = 7
+        else:
+            total_stages = 8
         print(f"[CASCATA 4/{total_stages} - F4] F1..F3 aprovadas. Validando Persistencia Imutavel...")
         f4_summary = run_f4_stage(
             existing_snapshots=f3_data["snapshots"],
@@ -1243,7 +1358,12 @@ def main() -> int:
             print_f2_report(*f2_summary)
             print_f3_report(*f3_summary)
             print_f4_report(*f4_summary)
-            skipped_label = "Features 5 e 6" if total_stages == 6 else "Features 5, 6 e 7"
+            if total_stages == 6:
+                skipped_label = "Features 5 e 6"
+            elif total_stages == 7:
+                skipped_label = "Features 5, 6 e 7"
+            else:
+                skipped_label = "Features 5, 6, 7 e 8"
             print(f"\n[CASCATA INTERROMPIDA] {skipped_label} puladas porque a Feature 4 falhou (fail-fast).")
             return 1
 
@@ -1265,7 +1385,12 @@ def main() -> int:
             print_f3_report(*f3_summary)
             print_f4_report(*f4_summary)
             print_f5_report(*f5_summary)
-            skipped_label = "Feature 6 pulada" if total_stages == 6 else "Features 6 e 7 puladas"
+            if total_stages == 6:
+                skipped_label = "Feature 6 pulada"
+            elif total_stages == 7:
+                skipped_label = "Features 6 e 7 puladas"
+            else:
+                skipped_label = "Features 6, 7 e 8 puladas"
             print(f"\n[CASCATA INTERROMPIDA] {skipped_label} porque a Feature 5 falhou (fail-fast).")
             return 1
 
@@ -1295,14 +1420,47 @@ def main() -> int:
             print_f5_report(*f5_summary)
             if f6_summary is not None:
                 print_f6_report(*f6_summary)
-            print("\n[CASCATA INTERROMPIDA] Feature 7 pulada porque a Feature 6 falhou (fail-fast).")
+            skipped_label = (
+                "Feature 7 pulada" if total_stages == 7 else "Features 7 e 8 puladas"
+            )
+            print(f"\n[CASCATA INTERROMPIDA] {skipped_label} porque a Feature 6 falhou (fail-fast).")
             return 1
 
-        print("[CASCATA 7/7 - F7] F1..F6 aprovadas. Validando Retry Automatico de Paginas Degradadas...")
+        print(f"[CASCATA 7/{total_stages} - F7] F1..F6 aprovadas. Validando Retry Automatico de Paginas Degradadas...")
         f7_summary = run_f7_stage(
             live_retries_by_page=f3_data.get("telemetry", {}).get(
                 "degraded_retries_by_page", {}
             )
+        )
+        if args.upto == "f7":
+            print_f1_report(*f1_summary)
+            print_f2_report(*f2_summary)
+            print_f3_report(*f3_summary)
+            print_f4_report(*f4_summary)
+            print_f5_report(*f5_summary)
+            print_f6_report(*f6_summary)
+            if f7_summary is None:
+                return 1
+            f7_data, f7_result, f7_elapsed = f7_summary
+            print_f7_report(f7_data, f7_result, f7_elapsed)
+            return 0 if f7_result.wasSuccessful() else 1
+
+        if f7_summary is None or not f7_summary[1].wasSuccessful():
+            print_f1_report(*f1_summary)
+            print_f2_report(*f2_summary)
+            print_f3_report(*f3_summary)
+            print_f4_report(*f4_summary)
+            print_f5_report(*f5_summary)
+            print_f6_report(*f6_summary)
+            if f7_summary is not None:
+                print_f7_report(*f7_summary)
+            print("\n[CASCATA INTERROMPIDA] Feature 8 pulada porque a Feature 7 falhou (fail-fast).")
+            return 1
+
+        print(f"[CASCATA 8/{total_stages} - F8] F1..F7 aprovadas. Validando Descoberta Dinamica de Paginacao...")
+        f8_summary = run_f8_stage(
+            live_telemetry=f3_data.get("telemetry"),
+            live_first_snapshot=f3_data["snapshots"][0][1],
         )
         print_f1_report(*f1_summary)
         print_f2_report(*f2_summary)
@@ -1310,11 +1468,12 @@ def main() -> int:
         print_f4_report(*f4_summary)
         print_f5_report(*f5_summary)
         print_f6_report(*f6_summary)
-        if f7_summary is None:
+        print_f7_report(*f7_summary)
+        if f8_summary is None:
             return 1
-        f7_data, f7_result, f7_elapsed = f7_summary
-        print_f7_report(f7_data, f7_result, f7_elapsed)
-        return 0 if f7_result.wasSuccessful() else 1
+        f8_data, f8_result, f8_elapsed = f8_summary
+        print_f8_report(f8_data, f8_result, f8_elapsed)
+        return 0 if f8_result.wasSuccessful() else 1
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(
         TestOfertasNavegacaoEAbrangencia
