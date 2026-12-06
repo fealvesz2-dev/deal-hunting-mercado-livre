@@ -9,6 +9,10 @@ O resultado mínimo da primeira versão (v0.1.0) é uma tabela processada com os
 - **Estrutura validada da página de ofertas:** A página 1 carrega normalmente sem `/gz/account-verification`, com 54 cards `.poly-card` já presentes no DOM inicial (o scroll completo apenas carrega imagens *lazy*) e paginação `.andes-pagination` (`?page=1` a `?page=20`).
 - **Navegação autenticada validada:** Com `--autoConnect` anexado à instância local do Chrome autenticada pelo usuário, a paginação de ofertas (`?page=1` → `?page=2` → `?page=3`, 54 cards por página) e a abertura de páginas de produto funcionaram sem bloqueio anti-bot/CAPTCHA.
 - **Schema v0.1.0 definido:** Especificado em `docs/SCHEMA_DADOS.md` com 19 colunas (`UTF-8-SIG`, `;`, decimal `.`, nulos `""`, `quantidade_vendida` + `quantidade_vendida_min`).
+- **Pipeline v0.1.0 entregue e validado:**
+  - Coletor ao vivo (`scripts/collect_ofertas.py`) via cliente MCP (`scripts/mcp_chrome_client.py`) e extrator DOM (`scripts/extract_poly_cards.js`), com pausa padrão de `--delay 2.0` segundos entre páginas, detecção diferenciada de `/web-risk-verification/logged` (mantendo a aba aberta para resolução manual) e opção `--process`.
+  - Processador offline (`scripts/process_ofertas.py`) com limpeza, deduplicação por `id_anuncio`, validação de consistência e amostra arbitrária para auditoria manual.
+  - Suíte de testes específica de `/ofertas` (`tests/run_tests.py` + `tests/test_ofertas_navegacao.py` + `tests/README.md`) com comprovação visual no terminal, validando autenticação, paginação, abrangência completa (`48` orgânicos por página + patrocinados) e lotes salvos em `data/raw/` e `data/processed/`.
 
 ## Próximo Passo Imediato
-Implementar o fluxo/script de extração a partir dos cards `.poly-card` (salvando snapshot bruto em `data/raw/` e CSV processado em `data/processed/`) e executar a primeira coleta controlada com auditoria manual de equivalência (mínimo 5 anúncios por página).
+Consolidar a janela histórica dos últimos 7 dias a partir das coletas diárias em `data/processed/` e definir os critérios de análise/ranqueamento das melhores ofertas para a próxima versão.

@@ -5,6 +5,9 @@
 - Estrutura inicial AI-ready do repositório (Antigravity + Codex).
 - Plugin nativo do workspace para o MCP `chrome-devtools` (`.agent/plugins/chrome-devtools/`) e espelho em `.codex/config.toml`, com conexão e inspeção da página de ofertas do Mercado Livre validadas.
 - Especificação completa do schema de dados da v0.1.0 em `docs/SCHEMA_DADOS.md` (19 colunas, regras de padronização e validação manual).
+- Pipeline completo de extração e processamento de `/ofertas`: `scripts/collect_ofertas.py` (navegação ao vivo via Chrome MCP `--autoConnect`, `--delay 2.0`, detecção de `/web-risk-verification/logged`), `scripts/extract_poly_cards.js`, `scripts/mcp_chrome_client.py` e `scripts/process_ofertas.py` (CSV de 19 colunas com deduplicação e validação automática).
+- Suíte de testes específica para `/ofertas` (`tests/run_tests.py`, `tests/test_ofertas_navegacao.py`, `tests/README.md`) com comprovação visual no terminal, validação de abrangência (`48` orgânicos/página) e amostra arbitrária para conferimento manual.
+- Coletas de 10 páginas validadas em `data/raw/` e `data/processed/`.
 
 ### Alterado
 - Configuração do MCP `chrome-devtools` (`.agent/plugins/chrome-devtools/mcp_config.json` e `.codex/config.toml`) atualizada com `--autoConnect` para anexação à instância local do Chrome autenticada, validando paginação de ofertas (páginas 1 a 3) e páginas de produto sem bloqueio anti-bot.
