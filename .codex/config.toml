@@ -4,7 +4,7 @@
 # --- MCPs (espelho de .agent/plugins/chrome-devtools/mcp_config.json) ---
 [mcp_servers.chrome_devtools]
 command = "npx"
-args = ["-y", "chrome-devtools-mcp@latest"]
+args = ["-y", "chrome-devtools-mcp@latest", "--autoConnect"]
 
 # --- Hooks / Notificações (espelho do .agent/hooks/hooks.json) ---
 # notify = ["echo", "Tarefa concluída pelo Codex"]
