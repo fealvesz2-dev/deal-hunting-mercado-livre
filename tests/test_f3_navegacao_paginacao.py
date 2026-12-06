@@ -27,7 +27,7 @@ from collect_ofertas import (  # noqa: E402
 )
 from process_ofertas import extract_id_anuncio, normalize_text  # noqa: E402
 
-DEFAULT_F3_PAGES = 3
+DEFAULT_F3_PAGES = 5
 MIN_ORGANIC_PER_PAGE = 45
 MAX_ORGANIC_PER_PAGE = 48
 

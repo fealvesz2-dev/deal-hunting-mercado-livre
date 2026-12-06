@@ -17,10 +17,10 @@ No terminal (PowerShell), dentro da pasta do projeto:
 python tests/run_tests.py
 ```
 
-O script executa a suíte em **cascata fail-fast** (iniciando pela **Feature 1: Conexão MCP e Sessão Autenticada** e seguindo para o coletor principal `scripts/collect_ofertas.py` com `--delay 2.0` e `--pages 3` por padrão), abre uma aba dedicada no seu Chrome, navega pelas páginas `1` a `3` de `/ofertas` em tempo real, fecha a aba ao concluir e imprime uma **comprovação visual completa**:
+O script executa a suíte completa em **cascata fail-fast (F1 → F2 → F3 → F4 → F5 → F6)** (iniciando pela **Feature 1: Conexão MCP e Sessão Autenticada**, seguindo pelo coletor principal `scripts/collect_ofertas.py` com `--delay 2.0` e `--pages 5` por padrão, validando extração DOM, navegação, persistência imutável, processamento CSV de 19 colunas e rastreabilidade E2E + detecção de página degradada + auditoria manual), abre uma aba dedicada no seu Chrome, navega pelas páginas `1` a `5` de `/ofertas` em tempo real, fecha a aba ao concluir e imprime a **comprovação visual completa**:
 1. **Checklist dos testes** (`[OK]` / `[FALHA]`) e tempo de execução por estágio.
-2. **Tabela de abrangência por página** (`Total`, `Organicos`, `Patrocinados`, `Ineditos(Org)`, `Anti-bot` e `Status`).
-3. **Amostra arbitrária** (3 anúncios sorteados por padrão, 1 por página) com título, preço e link direto para conferimento manual.
+2. **Tabela de abrangência por página** (`Total`, `Organicos`, `Patrocinados`, `Ineditos(Org)`, `Pix(Org)`, `Anti-bot` e `Status`).
+3. **Amostra arbitrária** (`3%` dos cards explorados por padrão, ajustável via `--sample N`) com título, preço e link direto para conferimento manual.
 4. **Sugestões de auditoria manual**.
 
 ---
@@ -55,7 +55,7 @@ python tests/run_tests.py --upto f2
 ```
 
 ### Feature 3 (F3): Navegação Multi-Página e Controle de Ritmo (`/ofertas`)
-Executar apenas a Feature 3 isolada ao vivo (padrão `--pages 3`, `--delay 2.0`; salva artefato em `data/tests/f3/`):
+Executar apenas a Feature 3 isolada ao vivo (padrão `--pages 5`, `--delay 2.0`; salva artefato em `data/tests/f3/`):
 ```powershell
 python tests/run_tests.py --feature f3
 ```
@@ -107,6 +107,27 @@ Executar a cascata **F1 → F2 → F3 → F4 → F5** em sessão única de produ
 python tests/run_tests.py --upto f5
 ```
 
+### Feature 6 (F6): Fluxo E2E e Auditoria Manual
+Executar apenas a Feature 6 isolada (offline sobre o último lote de `data/raw/` e seu CSV em `data/processed/` ou sonda em `data/tests/f6/`, validando rastreabilidade `raw → CSV`, detecção de páginas degradadas sem preço `"no Pix"` nos orgânicos e amostra padrão de `3%` dos cards):
+```powershell
+python tests/run_tests.py --feature f6
+```
+
+Personalizando o tamanho da amostra de auditoria manual:
+```powershell
+python tests/run_tests.py --feature f6 --sample 5
+```
+
+Ou via `unittest` diretamente:
+```powershell
+python -m unittest tests/test_f6_e2e_auditoria.py -v
+```
+
+Executar a cascata completa **F1 → F2 → F3 → F4 → F5 → F6** em sessão única de produção (equivalente a `python tests/run_tests.py`):
+```powershell
+python tests/run_tests.py --upto f6
+```
+
 ### Artefatos de Teste (`data/tests/`)
 Cada execução ao vivo salva o snapshot/relatório bruto da feature no diretório dedicado `data/tests/<feature>/` (ex.: `data/tests/f1/f1_conexao_mcp_YYYY-MM-DD_HHMMSS.json`), sem sobrescrever arquivos existentes e sem poluir `data/raw/`.
 
@@ -121,7 +142,7 @@ python tests/run_tests.py --pages 10 --sample 10 --delay 2.0
 
 Testar rapidamente 3 páginas ao vivo com pausa maior entre páginas (evita rate limit):
 ```powershell
-python tests/run_tests.py --pages 3 --sample 3 --delay 3.0
+python tests/run_tests.py --pages 3 --delay 3.0
 ```
 
 > **Nota sobre verificação humana (`/web-risk-verification/logged`):** se o Mercado Livre solicitar verificação humana por ritmo/volume mesmo na conta autenticada, o script **mantém a aba aberta** no Chrome para você concluir o desafio manualmente antes de rodar novamente.
