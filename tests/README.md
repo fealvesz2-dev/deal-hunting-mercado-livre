@@ -54,5 +54,5 @@ python -m unittest discover -s tests -v
 ## O que `test_ofertas_navegacao.py` valida
 - **Autenticação e anti-bot:** URL em `/ofertas`, ausência de `/captcha/`, `web-risk-verification` e `/gz/account-verification`, além de `meta.authenticated == True`.
 - **Navegação sequencial (`1..N`):** ordem contínua, `next_url` apontando para `page={p+1}` e renovação real dos anúncios orgânicos por página.
-- **Abrangência por página:** captura integral dos `48` anúncios orgânicos por página + patrocinados (`0`, `3` ou `6`), correspondência `total_cards == grid_items_count` e integridade mínima de cada card (`id_anuncio`, `produto`, `valor_para > 0`, `link_anuncio`).
+- **Abrangência por página:** captura integral dos `45 a 48` anúncios orgânicos por página + patrocinados (`0`, `3` ou `6`), correspondência `total_cards == grid_items_count` e integridade mínima de cada card (`id_anuncio`, `produto`, `valor_para > 0`, `link_anuncio`).
 - **Coleta arbitrária:** sorteio de 1 anúncio por página para conferimento manual rápido.

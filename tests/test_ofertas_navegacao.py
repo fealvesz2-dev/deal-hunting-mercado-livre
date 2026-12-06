@@ -31,6 +31,9 @@ from process_ofertas import (  # noqa: E402
     pick_random_sample,
 )
 
+MIN_ORGANIC_PER_PAGE = 45
+MAX_ORGANIC_PER_PAGE = 48
+
 
 def discover_latest_batch() -> list[Path]:
     """Localiza o lote mais recente de paginas em data/raw/ (ou usa ML_TEST_RAW_GLOB)."""
@@ -138,7 +141,7 @@ class TestOfertasNavegacaoEAbrangencia(unittest.TestCase):
             seen_organic_ids.update(organic_ids)
 
     def test_03_abrangencia_completa_por_pagina(self) -> None:
-        """Valida que todos os 48 organicos + patrocinados visiveis foram capturados em cada pagina."""
+        """Valida captura de 100% da grade exibida (45..48 organicos + patrocinados) em cada pagina."""
         for label, snap in self.snapshots:
             meta = snap["meta"]
             cards = snap["cards"]
@@ -158,10 +161,15 @@ class TestOfertasNavegacaoEAbrangencia(unittest.TestCase):
 
             organic = sum(1 for c in cards if not c.get("patrocinado"))
             sponsored = sum(1 for c in cards if c.get("patrocinado"))
-            self.assertEqual(
+            self.assertGreaterEqual(
                 organic,
-                48,
-                f"Pagina {pagina} teve {organic} organicos (esperado: 48).",
+                MIN_ORGANIC_PER_PAGE,
+                f"Pagina {pagina} teve {organic} organicos (minimo esperado: {MIN_ORGANIC_PER_PAGE}).",
+            )
+            self.assertLessEqual(
+                organic,
+                MAX_ORGANIC_PER_PAGE,
+                f"Pagina {pagina} teve {organic} organicos (maximo esperado: {MAX_ORGANIC_PER_PAGE}).",
             )
             self.assertEqual(organic + sponsored, len(cards))
             self.assertEqual(

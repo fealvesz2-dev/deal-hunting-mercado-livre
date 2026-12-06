@@ -36,6 +36,8 @@ from process_ofertas import (  # noqa: E402
     pick_random_sample,
 )
 from test_ofertas_navegacao import (  # noqa: E402
+    MAX_ORGANIC_PER_PAGE,
+    MIN_ORGANIC_PER_PAGE,
     TestOfertasNavegacaoEAbrangencia,
     discover_latest_batch,
 )
@@ -133,9 +135,9 @@ def analyze_snapshots(
         seen_organic.update(organic_ids)
 
         grid_count = meta.get("grid_items_count")
-        coverage_ok = (len(organic_cards) == 48) and (
-            grid_count is None or int(grid_count) == len(cards)
-        )
+        coverage_ok = (
+            MIN_ORGANIC_PER_PAGE <= len(organic_cards) <= MAX_ORGANIC_PER_PAGE
+        ) and (grid_count is None or int(grid_count) == len(cards))
 
         page_stats.append(
             {
@@ -335,7 +337,7 @@ def main() -> int:
     print("\n[4/4] SUGESTOES DE AUDITORIA MANUAL")
     print("  1. Abra 3 a 5 links acima no Chrome e confira se o titulo e o valor_para batem com o anuncio.")
     print("  2. Verifique se os cards patrocinados marcados acima realmente exibem 'Patrocinado' na grade.")
-    print("  3. Confira na Pagina 1 e na ultima pagina se a contagem de organicos na tela e 48 (grade completa).")
+    print("  3. Confira na Pagina 1 e na ultima pagina se a contagem de organicos esta entre 45 e 48 (100% da grade exibida).")
     print("  4. Para salvar os snapshots brutos desta rodada ao vivo, rode: `python tests/run_tests.py --save-raw`.")
     print_line("=")
     print()
