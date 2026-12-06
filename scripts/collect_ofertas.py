@@ -21,9 +21,11 @@ from mcp_chrome_client import (  # noqa: E402
     McpClientError,
     load_extract_script,
 )
-from process_ofertas import process_snapshots  # noqa: E402
+from process_ofertas import normalize_text, process_snapshots  # noqa: E402
 
 DEFAULT_PAGE_DELAY_SECONDS = 2.0
+DEFAULT_DEGRADED_RETRIES = 2
+MIN_PIX_ORGANIC_PER_PAGE = 5
 BLOCKED_URL_MARKERS = (
     "/captcha/",
     "web-risk-verification",
@@ -57,6 +59,24 @@ def save_raw_snapshot(
     return out_file
 
 
+def count_pix_organic_cards(snap: dict[str, Any]) -> int:
+    """Conta quantos cards organicos do snapshot trazem condicao_preco_raw == 'no pix'."""
+    cards = snap.get("cards", [])
+    return sum(
+        1
+        for card in cards
+        if not card.get("patrocinado")
+        and normalize_text(card.get("condicao_preco_raw")).lower() == "no pix"
+    )
+
+
+def is_degraded_pix_page(
+    snap: dict[str, Any], min_pix_organic: int = MIN_PIX_ORGANIC_PER_PAGE
+) -> bool:
+    """Indica se a pagina sofreu fallback sem precos 'no Pix' nos cards organicos."""
+    return count_pix_organic_cards(snap) < min_pix_organic
+
+
 def collect_ofertas_live(
     pages: int = 10,
     delay: float = DEFAULT_PAGE_DELAY_SECONDS,
@@ -64,6 +84,7 @@ def collect_ofertas_live(
     raw_dir: Path | None = None,
     on_page_collected: Callable[[int, int, dict[str, Any]], None] | None = None,
     telemetry: dict[str, Any] | None = None,
+    max_degraded_retries: int = DEFAULT_DEGRADED_RETRIES,
 ) -> tuple[list[tuple[str, dict[str, Any]]], str]:
     """Abre uma aba dedicada no Chrome local (--autoConnect) e coleta paginas de /ofertas."""
     extract_fn = load_extract_script(REPO_ROOT)
@@ -87,6 +108,7 @@ def collect_ofertas_live(
                 "tab_closed": False,
                 "blocked": False,
                 "page_intervals_s": [],
+                "degraded_retries_by_page": {},
                 "timings": {},
             }
         )
@@ -135,6 +157,48 @@ def collect_ofertas_live(
                         telemetry["blocked"] = True
                     raise AntiBotChallengeError(p, url_now)
 
+                retries_used = 0
+                pix_org = count_pix_organic_cards(snap)
+                while (
+                    max_degraded_retries > 0
+                    and is_degraded_pix_page(snap)
+                    and retries_used < max_degraded_retries
+                ):
+                    retries_used += 1
+                    if delay > 0:
+                        time.sleep(delay)
+                    nav_text = client.navigate_page(page_id, target_url)
+                    if any(m in nav_text.lower() for m in BLOCKED_URL_MARKERS):
+                        keep_tab_open = True
+                        if telemetry is not None:
+                            telemetry["blocked"] = True
+                        raise AntiBotChallengeError(p, nav_text.splitlines()[-1][:300])
+
+                    snap = client.evaluate_script(
+                        page_id, extract_fn, wait_for_stable_dom=True
+                    )
+                    meta = snap.setdefault("meta", {})
+                    meta["navigation_delay_seconds"] = delay
+                    url_now = str(meta.get("url") or "")
+                    if any(m in url_now.lower() for m in BLOCKED_URL_MARKERS):
+                        keep_tab_open = True
+                        if telemetry is not None:
+                            telemetry["blocked"] = True
+                        raise AntiBotChallengeError(p, url_now)
+                    pix_org = count_pix_organic_cards(snap)
+
+                meta["pix_organic_cards"] = pix_org
+                meta["degraded_retries_used"] = retries_used
+                meta["degraded_recovered"] = bool(
+                    retries_used > 0 and not is_degraded_pix_page(snap)
+                )
+                if telemetry is not None and retries_used > 0:
+                    telemetry["degraded_retries_by_page"][p] = {
+                        "retries": retries_used,
+                        "pix_organic_cards": pix_org,
+                        "recovered": meta["degraded_recovered"],
+                    }
+
                 page_timestamps.append(time.perf_counter())
 
                 label = f"live_ofertas_p{p:02d}"
@@ -179,12 +243,21 @@ def _default_progress(page_num: int, total_pages: int, snap: dict[str, Any]) -> 
     meta = snap.get("meta", {})
     org = meta.get("organic_cards", "-")
     pat = meta.get("sponsored_cards", "-")
+    pix_org = meta.get("pix_organic_cards", "-")
     grid = meta.get("grid_items_count", "-")
     auth = meta.get("authenticated", "-")
     total = meta.get("total_cards", len(snap.get("cards", [])))
+    retries = int(meta.get("degraded_retries_used", 0) or 0)
+    recovered = meta.get("degraded_recovered")
+    if retries > 0:
+        status_tag = f"RECOVERED (retries={retries})" if recovered else f"DEGRADADO (retries={retries})"
+    elif isinstance(pix_org, int) and pix_org < MIN_PIX_ORGANIC_PER_PAGE:
+        status_tag = "DEGRADADO"
+    else:
+        status_tag = "OK"
     print(
-        f"  [Pag {page_num:02d}/{total_pages:02d}] {total:>2} cards ({org} org + {pat} pat) | "
-        f"grid={grid} | auth={auth} | OK"
+        f"  [Pag {page_num:02d}/{total_pages:02d}] {total:>2} cards ({org} org + {pat} pat, pix_org={pix_org}) | "
+        f"grid={grid} | auth={auth} | {status_tag}"
     )
 
 
@@ -217,19 +290,35 @@ def main() -> int:
         action="store_true",
         help="Processa os snapshots salvos gerando CSV em data/processed/.",
     )
+    parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=DEFAULT_DEGRADED_RETRIES,
+        help=(
+            f"Maximo de recargas automaticas para paginas degradadas sem preco Pix "
+            f"(padrao: {DEFAULT_DEGRADED_RETRIES}; 0 desativa)."
+        ),
+    )
     args = parser.parse_args()
+
+    if args.max_retries < 0:
+        parser.error("--max-retries deve ser >= 0.")
 
     save_raw = not args.no_save_raw
     if args.process and not save_raw:
         parser.error("--process exige salvar os snapshots (nao use com --no-save-raw).")
 
-    print(f"Conectando ao Chrome local via --autoConnect (pages={args.pages}, delay={args.delay:.1f}s)...")
+    print(
+        f"Conectando ao Chrome local via --autoConnect "
+        f"(pages={args.pages}, delay={args.delay:.1f}s, max_retries={args.max_retries})..."
+    )
     try:
         snapshots, mode_label = collect_ofertas_live(
             pages=args.pages,
             delay=args.delay,
             save_raw=save_raw,
             on_page_collected=_default_progress,
+            max_degraded_retries=args.max_retries,
         )
     except AntiBotChallengeError as exc:
         print(f"\n[BLOQUEADO] {exc}")
