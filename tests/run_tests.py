@@ -39,6 +39,10 @@ from test_f1_conexao_mcp import (  # noqa: E402
     TestF1ConexaoMcpESessaoAutenticada,
     run_f1_live_probe,
 )
+from test_f2_extracao_dom import (  # noqa: E402
+    TestF2ExtracaoDom,
+    run_f2_dom_extraction,
+)
 from test_ofertas_navegacao import (  # noqa: E402
     MAX_ORGANIC_PER_PAGE,
     MIN_ORGANIC_PER_PAGE,
@@ -282,6 +286,82 @@ def run_f1_stage() -> tuple[dict[str, Any], VisualTestResult, float] | None:
     return f1_data, result, elapsed
 
 
+def print_f2_report(
+    f2_data: dict[str, Any], result: VisualTestResult, elapsed: float
+) -> None:
+    """Exibe relatorio visual da Feature 2 (Extracao DOM da Pagina /ofertas)."""
+    passed = result.testsRun - len(result.failures) - len(result.errors)
+    overall_status = "APROVADO" if result.wasSuccessful() else "REPROVADO"
+    payload = f2_data["payload"]
+    meta = payload.get("snapshot", {}).get("meta", {})
+    fill = payload.get("field_fill_counts", {})
+
+    print()
+    print_line("=")
+    print("  FEATURE 2 (F2) - EXTRACAO DOM DA PAGINA (/OFERTAS)")
+    print_line("=")
+    print(
+        f"  Status F2    : [{overall_status}]  "
+        f"({passed}/{result.testsRun} testes aprovados em {elapsed:.2f}s)"
+    )
+    print(f"  Origem       : {payload.get('source')} (t_extract={payload.get('t_extract_s')}s)")
+    print(f"  Artefato     : {f2_data['artifact_path']}")
+    print_line("-")
+
+    print("\n[CHECKLIST F2]")
+    for rec in result.records:
+        tag = "[OK]   " if rec["status"] == "OK" else f"[{rec['status']}]"
+        print(f"  {tag} {rec['name']}")
+        if rec["doc"]:
+            print(f"           -> {rec['doc']}")
+        if rec["detail"]:
+            print(f"           ! Detalhe: {rec['detail']}")
+
+    total_cards = meta.get("total_cards", 0)
+    print("\n[RESUMO DA EXTRACAO DOM (PAGINA 1)]")
+    print(
+        f"  Grade        : total={total_cards} | grid={meta.get('grid_items_count')} | "
+        f"organicos={meta.get('organic_cards')} | patrocinados={meta.get('sponsored_cards')}"
+    )
+    print(
+        f"  Campos Core  : valor_de={fill.get('valor_de', 0)}/{total_cards} | "
+        f"desconto_raw={fill.get('desconto_raw', 0)}/{total_cards} | "
+        f"parcelamento_raw={fill.get('parcelamento_raw', 0)}/{total_cards}"
+    )
+    print(
+        f"                 frete_raw={fill.get('frete_raw', 0)}/{total_cards} | "
+        f"review_raw={fill.get('review_raw', 0)}/{total_cards}"
+    )
+    print(
+        f"  Outros       : vendedor={fill.get('vendedor', 0)}/{total_cards} | "
+        f"selo_oferta={fill.get('selo_oferta', 0)}/{total_cards} | "
+        f"cupom_raw={fill.get('cupom_raw', 0)}/{total_cards}"
+    )
+    print_line("=")
+
+
+def run_f2_stage(
+    existing_snapshot: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], VisualTestResult, float] | None:
+    """Executa F2 (reaproveitando snapshot da F1 ou ao vivo isolado)."""
+    t0 = time.perf_counter()
+    try:
+        f2_data = run_f2_dom_extraction(existing_snapshot=existing_snapshot)
+    except AntiBotChallengeError as exc:
+        print_antibot_error(exc, stage_label="F2 (EXTRACAO DOM)")
+        return None
+    except Exception as exc:
+        print_mcp_connection_error(exc, stage_label="F2 (EXTRACAO DOM)")
+        return None
+
+    TestF2ExtracaoDom.LIVE_F2_RESULT = f2_data
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestF2ExtracaoDom)
+    result = VisualTestResult()
+    suite.run(result)
+    elapsed = time.perf_counter() - t0
+    return f2_data, result, elapsed
+
+
 def main() -> int:
     configure_stdout()
     parser = argparse.ArgumentParser(
@@ -289,13 +369,13 @@ def main() -> int:
     )
     parser.add_argument(
         "--feature",
-        choices=["f1"],
+        choices=["f1", "f2"],
         default=None,
         help="Executa apenas a feature especificada de forma isolada.",
     )
     parser.add_argument(
         "--upto",
-        choices=["f1"],
+        choices=["f1", "f2"],
         default=None,
         help="Executa a cascata de testes desde F1 ate a feature especificada.",
     )
@@ -350,7 +430,39 @@ def main() -> int:
         print_f1_report(f1_data, f1_result, f1_elapsed)
         return 0 if f1_result.wasSuccessful() else 1
 
+    if args.feature == "f2":
+        print("\n[F2] Executando Feature 2 isolada: Extracao DOM da Pagina (/ofertas)...")
+        print("(Se o Chrome pedir permissao de depuracao remota, clique em 'Permitir'.)")
+        f2_outcome = run_f2_stage(existing_snapshot=None)
+        if f2_outcome is None:
+            return 1
+        f2_data, f2_result, f2_elapsed = f2_outcome
+        print_f2_report(f2_data, f2_result, f2_elapsed)
+        return 0 if f2_result.wasSuccessful() else 1
+
+    if args.upto == "f2":
+        print("\n[CASCATA 1/2 - F1] Validando Conexao Chrome MCP (--autoConnect) e Sessao Autenticada...")
+        print("(Se o Chrome pedir permissao de depuracao remota, clique em 'Permitir'.)")
+        f1_outcome = run_f1_stage()
+        if f1_outcome is None:
+            print("\n[CASCATA INTERROMPIDA] Feature 2 cancelada devido a falha na Feature 1.")
+            return 1
+        f1_data, f1_result, f1_elapsed = f1_outcome
+        print_f1_report(f1_data, f1_result, f1_elapsed)
+        if not f1_result.wasSuccessful():
+            print("\n[CASCATA INTERROMPIDA] Feature 2 pulada porque a Feature 1 falhou (fail-fast).")
+            return 1
+
+        print("\n[CASCATA 2/2 - F2] F1 aprovada. Validando Extracao DOM sobre o snapshot da F1...")
+        f2_outcome = run_f2_stage(existing_snapshot=f1_data["payload"]["snapshot"])
+        if f2_outcome is None:
+            return 1
+        f2_data, f2_result, f2_elapsed = f2_outcome
+        print_f2_report(f2_data, f2_result, f2_elapsed)
+        return 0 if f2_result.wasSuccessful() else 1
+
     f1_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
+    f2_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
 
     if args.offline:
         batch_paths = discover_latest_batch()
@@ -361,7 +473,7 @@ def main() -> int:
         )
         TestOfertasNavegacaoEAbrangencia.LIVE_SNAPSHOTS = None
     else:
-        print("\n[CASCATA 1/2 - F1] Validando Conexao Chrome MCP (--autoConnect) e Sessao Autenticada...")
+        print("\n[CASCATA 1/3 - F1] Validando Conexao Chrome MCP (--autoConnect) e Sessao Autenticada...")
         print("(Se o Chrome pedir permissao de depuracao remota, clique em 'Permitir'.)")
         f1_outcome = run_f1_stage()
         if f1_outcome is None:
@@ -374,7 +486,21 @@ def main() -> int:
             print("\n[CASCATA INTERROMPIDA] Estagios seguintes pulados porque a Feature 1 falhou (fail-fast).")
             return 1
 
-        print(f"\n[CASCATA 2/2 - /OFERTAS] F1 aprovada ({f1_elapsed:.2f}s). Executando coletor principal (1..{args.pages}, delay={args.delay:.1f}s)...\n")
+        print(f"\n[CASCATA 2/3 - F2] F1 aprovada ({f1_elapsed:.2f}s). Validando Extracao DOM da Pagina 1...")
+        f2_outcome = run_f2_stage(existing_snapshot=f1_data["payload"]["snapshot"])
+        if f2_outcome is None:
+            print_f1_report(f1_data, f1_result, f1_elapsed)
+            print("\n[CASCATA INTERROMPIDA] Estagio /ofertas cancelado devido a falha na Feature 2.")
+            return 1
+        f2_data, f2_result, f2_elapsed = f2_outcome
+        f2_summary = f2_outcome
+        if not f2_result.wasSuccessful():
+            print_f1_report(f1_data, f1_result, f1_elapsed)
+            print_f2_report(f2_data, f2_result, f2_elapsed)
+            print("\n[CASCATA INTERROMPIDA] Estagio /ofertas pulado porque a Feature 2 falhou (fail-fast).")
+            return 1
+
+        print(f"\n[CASCATA 3/3 - /OFERTAS] F1+F2 aprovadas. Executando coletor principal (1..{args.pages}, delay={args.delay:.1f}s)...\n")
         try:
             snapshots, mode_label = collect_ofertas_live(
                 pages=args.pages,
@@ -399,6 +525,8 @@ def main() -> int:
 
     if f1_summary is not None:
         print_f1_report(*f1_summary)
+    if f2_summary is not None:
+        print_f2_report(*f2_summary)
 
     passed = result.testsRun - len(result.failures) - len(result.errors)
     overall_status = "APROVADO" if result.wasSuccessful() else "REPROVADO"

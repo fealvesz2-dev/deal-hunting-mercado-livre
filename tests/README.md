@@ -38,6 +38,22 @@ Ou via `unittest` diretamente:
 python -m unittest tests/test_f1_conexao_mcp.py -v
 ```
 
+### Feature 2 (F2): Extração DOM da Página (`/ofertas`)
+Executar apenas a Feature 2 isolada ao vivo (salva artefato em `data/tests/f2/`):
+```powershell
+python tests/run_tests.py --feature f2
+```
+
+Ou via `unittest` diretamente:
+```powershell
+python -m unittest tests/test_f2_extracao_dom.py -v
+```
+
+Executar a cascata **F1 → F2** (reaproveitando o snapshot da F1):
+```powershell
+python tests/run_tests.py --upto f2
+```
+
 ### Artefatos de Teste (`data/tests/`)
 Cada execução ao vivo salva o snapshot/relatório bruto da feature no diretório dedicado `data/tests/<feature>/` (ex.: `data/tests/f1/f1_conexao_mcp_YYYY-MM-DD_HHMMSS.json`), sem sobrescrever arquivos existentes e sem poluir `data/raw/`.
 
