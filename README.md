@@ -22,10 +22,10 @@ Automação da pesquisa, extração e estruturação de ofertas da página ofici
 ### 1. Coleta ao vivo no Chrome
 
 ```powershell
-python scripts/collect_ofertas.py --pages 10 --delay 2.0 --max-retries 2 --process
+python scripts/collect_ofertas.py --delay 2.0 --max-retries 2 --process
 ```
 
-- `--pages`: quantidade de páginas a coletar
+- `--pages`: quantidade arbitrária de páginas a coletar (opcional; padrão dinâmico detectando todas as páginas disponíveis em `/ofertas`, com limite automático ao total real quando excedido)
 - `--delay`: pausa em segundos entre páginas (padrão `2.0`)
 - `--max-retries`: tentativas automáticas ao detectar página degradada sem preço `"no Pix"` nos cards orgânicos (padrão `2`; `0` desativa)
 - `--process`: gera automaticamente o CSV em `data/processed/` ao concluir a coleta

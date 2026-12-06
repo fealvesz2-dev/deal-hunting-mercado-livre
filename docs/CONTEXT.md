@@ -17,4 +17,6 @@ O resultado mínimo da primeira versão (v0.1.0) é uma tabela processada com os
 
 ## Próximo Passo Imediato
 - **v0.1.0 fechada e estável** (pipeline de coleta/processamento, suíte em cascata `F1 → F7`, higiene técnica com `ruff`/`mypy` zerados e `README.md` completo).
-- **Próximo passo (v0.2.0):** consolidar a janela histórica móvel dos últimos 7 dias a partir das coletas diárias em `data/processed/`.
+- **v0.2.0 (em andamento — foco em refino técnico e enriquecimento de dados nas tabelas, sem dependência de históricos de tempo):**
+  - **Feature 8 (entregue e validada):** descoberta dinâmica de paginação na raiz de `/ofertas` (`total_pages_detected` e `pagination_source` em `scripts/extract_poly_cards.js`; modo dinâmico padrão em `scripts/collect_ofertas.py`, override arbitrário `--pages N` com teto `min(N, total_pages_detected)`, fallback via `next_url` e resumo pré-navegação `XX/YY paginas`).
+  - **Próximo passo:** criar o estágio de teste da Feature 8 na suíte (`tests/test_f8_paginacao_dinamica.py` + integração em `tests/run_tests.py` e `tests/cascade_context.py`) e revisar a linha 163 de `tests/test_f3_navegacao_paginacao.py`.
