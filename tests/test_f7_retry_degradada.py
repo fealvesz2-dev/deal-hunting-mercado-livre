@@ -105,8 +105,8 @@ class _FakeMcpClient:
     def __enter__(self) -> _FakeMcpClient:
         return self
 
-    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
-        return False
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        return None
 
     def list_tools(self) -> list[str]:
         return ["new_page", "navigate_page", "evaluate_script", "close_page"]

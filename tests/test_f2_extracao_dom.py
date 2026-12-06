@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import datetime
 import json
-import re
 import sys
 import time
 import unittest
@@ -251,6 +250,7 @@ class TestF2ExtracaoDom(unittest.TestCase):
             self.assertTrue(aid, f"id_anuncio nao extraido na pos {pos}: {href}")
             self.assertTrue(link.startswith("http"), f"link_anuncio invalido na pos {pos}: {link}")
             self.assertIsNotNone(valor_para, f"valor_para ausente na pos {pos}")
+            assert valor_para is not None
             self.assertGreater(valor_para, 0, f"valor_para <= 0 na pos {pos}")
             self.assertIsInstance(
                 card.get("patrocinado"),

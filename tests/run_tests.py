@@ -4,8 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import datetime
-import json
 import os
 import sys
 import time
@@ -25,7 +23,6 @@ from collect_ofertas import (  # noqa: E402
     AntiBotChallengeError,
     BLOCKED_URL_MARKERS,
     DEFAULT_PAGE_DELAY_SECONDS,
-    collect_ofertas_live,
 )
 from process_ofertas import (  # noqa: E402
     clean_link_anuncio,

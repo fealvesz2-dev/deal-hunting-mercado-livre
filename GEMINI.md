@@ -27,14 +27,15 @@ Automatizar a pesquisa, extração e estruturação de ofertas publicadas nos ú
 
 ## Comandos de Execução, Verificação e Testes
 - **Verificação de sintaxe / build** (sem etapa de build tradicional — Python stdlib + JS injetado):
-  - Sintaxe Python: `python -m py_compile scripts/collect_ofertas.py scripts/process_ofertas.py scripts/mcp_chrome_client.py tests/run_tests.py tests/cascade_context.py tests/test_ofertas_navegacao.py tests/test_f1_conexao_mcp.py tests/test_f2_extracao_dom.py tests/test_f3_navegacao_paginacao.py tests/test_f4_persistencia_raw.py`
+  - Sintaxe Python: `python -m py_compile scripts/collect_ofertas.py scripts/process_ofertas.py scripts/mcp_chrome_client.py tests/run_tests.py tests/cascade_context.py tests/test_ofertas_navegacao.py tests/test_f1_conexao_mcp.py tests/test_f2_extracao_dom.py tests/test_f3_navegacao_paginacao.py tests/test_f4_persistencia_raw.py tests/test_f5_processamento_csv.py tests/test_f6_e2e_auditoria.py tests/test_f7_retry_degradada.py`
   - Sintaxe JS: `node -e "const fs=require('fs'); new Function('return (' + fs.readFileSync('scripts/extract_poly_cards.js','utf8') + ')');"`
   - Lint: `ruff check scripts tests`
+  - Tipagem: `$env:MYPYPATH="scripts;tests"; mypy --explicit-package-bases scripts tests`
 - **Execução da aplicação:**
-  - Coleta ao vivo (opcional `--process` para gerar CSV): `python scripts/collect_ofertas.py --pages 10 --delay 2.0 [--process]`
+  - Coleta ao vivo (opcional `--process` para gerar CSV): `python scripts/collect_ofertas.py --pages 10 --delay 2.0 --max-retries 2 [--process]`
   - Processamento offline para CSV: `python scripts/process_ofertas.py --inputs "data/raw/ofertas_ml_YYYY-MM-DD_HHMM_p*.json" --output "data/processed/ofertas_ml_YYYY-MM-DD_HHMM.csv"`
 - **Suíte de testes (`tests/run_tests.py`):**
-  - Cascata completa ao vivo no Chrome (padrão `--pages 3 --delay 2.0`): `python tests/run_tests.py`
-  - Execução isolada por feature: `python tests/run_tests.py --feature f1` | `f2` | `f3` | `f4` (`f4` roda offline; `f1..f3` ao vivo)
-  - Cascata parcial *fail-fast* ao vivo: `python tests/run_tests.py --upto f2` | `f3` | `f4`
+  - Cascata completa ao vivo no Chrome (`F1 → F7`, padrão `--pages 5 --delay 2.0`): `python tests/run_tests.py`
+  - Execução isolada por feature: `python tests/run_tests.py --feature f1` | `f2` | `f3` | `f4` | `f5` | `f6` | `f7` (`f4..f7` rodam offline; `f1..f3` ao vivo)
+  - Cascata parcial *fail-fast* ao vivo: `python tests/run_tests.py --upto f2` | `f3` | `f4` | `f5` | `f6` | `f7`
   - Revalidação offline do lote mais recente em `data/raw/`: `python tests/run_tests.py --offline`

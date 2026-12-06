@@ -191,6 +191,7 @@ class TestOfertasNavegacaoEAbrangencia(unittest.TestCase):
                 self.assertIsNotNone(
                     valor_para, f"valor_para ausente na pagina {pagina} pos {pos}"
                 )
+                assert valor_para is not None
                 self.assertGreater(
                     valor_para, 0, f"valor_para <= 0 na pagina {pagina} pos {pos}"
                 )
