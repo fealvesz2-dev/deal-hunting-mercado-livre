@@ -122,6 +122,84 @@ async () => {
       .querySelector(".andes-pagination__button--next a[href]")
       ?.getAttribute("href") || null;
 
+  const paginationRoot = document.querySelector(".andes-pagination");
+  const pageCountText = normalizeText(
+    document.querySelector(".andes-pagination__page-count")?.textContent
+  );
+  let pageCountFromLabel = null;
+  if (pageCountText) {
+    const matches = pageCountText.match(/(\d+)/g);
+    if (matches && matches.length > 0) {
+      const parsedLabel = Number.parseInt(matches[matches.length - 1], 10);
+      if (Number.isFinite(parsedLabel) && parsedLabel >= 1) {
+        pageCountFromLabel = parsedLabel;
+      }
+    }
+  }
+
+  let maxVisiblePage = null;
+  const paginationButtons = Array.from(
+    document.querySelectorAll(".andes-pagination__button")
+  );
+  for (const btn of paginationButtons) {
+    if (
+      btn.classList.contains("andes-pagination__button--back") ||
+      btn.classList.contains("andes-pagination__button--next")
+    ) {
+      continue;
+    }
+    const btnLink = btn.querySelector("a[href]");
+    const rawHref = btnLink?.getAttribute("href");
+    if (rawHref) {
+      try {
+        const parsedUrl = new URL(rawHref, location.origin);
+        const pageParam = Number.parseInt(
+          parsedUrl.searchParams.get("page") || "",
+          10
+        );
+        if (Number.isFinite(pageParam) && pageParam >= 1) {
+          maxVisiblePage =
+            maxVisiblePage === null
+              ? pageParam
+              : Math.max(maxVisiblePage, pageParam);
+        }
+      } catch {
+        // Ignora href malformado e tenta texto do botao
+      }
+    }
+    const btnText = normalizeText(btn.textContent);
+    if (btnText && /^\d+$/.test(btnText)) {
+      const parsedBtn = Number.parseInt(btnText, 10);
+      if (Number.isFinite(parsedBtn) && parsedBtn >= 1) {
+        maxVisiblePage =
+          maxVisiblePage === null
+            ? parsedBtn
+            : Math.max(maxVisiblePage, parsedBtn);
+      }
+    }
+  }
+
+  let totalPagesDetected = null;
+  let paginationSource = "unknown";
+  if (pageCountFromLabel !== null && maxVisiblePage !== null) {
+    if (pageCountFromLabel >= maxVisiblePage) {
+      totalPagesDetected = pageCountFromLabel;
+      paginationSource = "page_count_label";
+    } else {
+      totalPagesDetected = maxVisiblePage;
+      paginationSource = "pagination_buttons";
+    }
+  } else if (pageCountFromLabel !== null) {
+    totalPagesDetected = pageCountFromLabel;
+    paginationSource = "page_count_label";
+  } else if (maxVisiblePage !== null) {
+    totalPagesDetected = maxVisiblePage;
+    paginationSource = "pagination_buttons";
+  } else if (!paginationRoot && !nextUrl && cards.length > 0) {
+    totalPagesDetected = 1;
+    paginationSource = "single_page";
+  }
+
   const firstParent = cardNodes[0]?.parentElement || null;
   const gridItemsCount = firstParent ? firstParent.children.length : 0;
   const sponsoredCards = cards.filter((c) => c.patrocinado).length;
@@ -150,6 +228,8 @@ async () => {
       organic_cards: organicCards,
       sponsored_cards: sponsoredCards,
       next_url: nextUrl,
+      total_pages_detected: totalPagesDetected,
+      pagination_source: paginationSource,
     },
     cards,
   };
