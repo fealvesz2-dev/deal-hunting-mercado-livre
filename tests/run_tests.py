@@ -52,6 +52,10 @@ from test_f4_persistencia_raw import (  # noqa: E402
     TestF4PersistenciaRaw,
     run_f4_raw_persistence,
 )
+from test_f5_processamento_csv import (  # noqa: E402
+    TestF5ProcessamentoCsv,
+    run_f5_csv_processing,
+)
 from test_ofertas_navegacao import (  # noqa: E402
     MAX_ORGANIC_PER_PAGE,
     MIN_ORGANIC_PER_PAGE,
@@ -533,6 +537,110 @@ def run_f4_stage(
     return f4_data, result, elapsed
 
 
+def print_f5_report(
+    f5_data: dict[str, Any], result: VisualTestResult, elapsed: float
+) -> None:
+    """Exibe relatorio visual da Feature 5 (Processamento e Schema CSV de 19 Colunas)."""
+    passed = result.testsRun - len(result.failures) - len(result.errors)
+    overall_status = "APROVADO" if result.wasSuccessful() else "REPROVADO"
+    payload = f5_data["payload"]
+    fill = payload.get("fill_counts", {})
+    rows_count = int(payload.get("rows_count", 0))
+
+    print()
+    print_line("=")
+    print("  FEATURE 5 (F5) - PROCESSAMENTO E SCHEMA CSV (19 COLUNAS)")
+    print_line("=")
+    print(
+        f"  Status F5    : [{overall_status}]  "
+        f"({passed}/{result.testsRun} testes aprovados em {elapsed:.2f}s)"
+    )
+    print(f"  Origem       : {payload.get('source')} ({payload.get('input_files_count')} arquivos)")
+    print(f"  CSV Gerado   : {payload.get('output_csv')}")
+    print(f"  Artefato     : {f5_data['artifact_path']}")
+    print_line("-")
+
+    print("\n[CHECKLIST F5]")
+    for rec in result.records:
+        tag = "[OK]   " if rec["status"] == "OK" else f"[{rec['status']}]"
+        print(f"  {tag} {rec['name']}")
+        if rec["doc"]:
+            print(f"           -> {rec['doc']}")
+        if rec["detail"]:
+            print(f"           ! Detalhe: {rec['detail']}")
+
+    print("\n[RESUMO DO PROCESSAMENTO CSV (F5)]")
+    print(
+        f"  Volumetria   : raw_cards={payload.get('total_raw_cards')} | "
+        f"unique_raw={payload.get('unique_raw_ids')} | "
+        f"csv_rows={rows_count} | duplicados_csv={payload.get('duplicates_in_csv')}"
+    )
+    print(
+        f"  Contrato     : utf8_bom={payload.get('has_utf8_bom')} | "
+        f"colunas={len(payload.get('header', []))} | "
+        f"erros_colunas={payload.get('column_count_errors')}"
+    )
+    print(
+        f"  Integridade  : empty_links={payload.get('empty_links')} | "
+        f"invalid_links={payload.get('invalid_links')} | "
+        f"tracking_err={len(payload.get('tracking_violations', []))} | "
+        f"num_err={len(payload.get('numeric_violations', []))} | "
+        f"null_lit={len(payload.get('null_literal_violations', []))}"
+    )
+
+    print("\n[PREENCHIMENTO COLUNAS CORE]")
+    print(
+        f"  Obrigatorios : id_anuncio={fill.get('id_anuncio', 0)}/{rows_count} | "
+        f"produto={fill.get('produto', 0)}/{rows_count} | "
+        f"valor_para={fill.get('valor_para', 0)}/{rows_count} | "
+        f"link_anuncio={fill.get('link_anuncio', 0)}/{rows_count}"
+    )
+    print(
+        f"  Opcionais    : valor_de={fill.get('valor_de', 0)}/{rows_count} | "
+        f"desconto={fill.get('desconto', 0)}/{rows_count} | "
+        f"avaliacao={fill.get('avaliacao', 0)}/{rows_count} | "
+        f"qtd_vendida={fill.get('quantidade_vendida', 0)}/{rows_count}"
+    )
+
+    sample_rows = payload.get("sample_rows", [])
+    if sample_rows:
+        print("\n[CONFERENCIA MANUAL RAPIDA (F5)]")
+        for idx, item in enumerate(sample_rows, start=1):
+            titulo = str(item.get("produto") or "")
+            if len(titulo) > 65:
+                titulo = titulo[:62] + "..."
+            print(
+                f"  {idx}. [Pag {item.get('pagina')} | Pos {item.get('posicao')}] "
+                f"{item.get('id_anuncio')} | R$ {item.get('valor_para')} | {titulo}"
+            )
+            print(f"     Link: {item.get('link_anuncio')}")
+    print_line("=")
+
+
+def run_f5_stage(
+    input_paths: list[Path] | None = None,
+) -> tuple[dict[str, Any], VisualTestResult, float] | None:
+    """Executa F5 (isolado offline ou sobre arquivos validados pela F4)."""
+    t0 = time.perf_counter()
+    try:
+        f5_data = run_f5_csv_processing(input_paths=input_paths)
+    except Exception as exc:
+        print()
+        print_line("=")
+        print("  TESTE F5 (PROCESSAMENTO CSV) [ERRO]")
+        print_line("=")
+        print(f"  Erro: {exc}")
+        print_line("=")
+        return None
+
+    TestF5ProcessamentoCsv.LIVE_F5_RESULT = f5_data
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestF5ProcessamentoCsv)
+    result = VisualTestResult()
+    suite.run(result)
+    elapsed = time.perf_counter() - t0
+    return f5_data, result, elapsed
+
+
 def run_f1_validation_from_session(
     telemetry: dict[str, Any], first_snapshot: dict[str, Any]
 ) -> tuple[dict[str, Any], VisualTestResult, float]:
@@ -626,13 +734,13 @@ def main() -> int:
     )
     parser.add_argument(
         "--feature",
-        choices=["f1", "f2", "f3", "f4"],
+        choices=["f1", "f2", "f3", "f4", "f5"],
         default=None,
         help="Executa apenas a feature especificada de forma isolada.",
     )
     parser.add_argument(
         "--upto",
-        choices=["f1", "f2", "f3", "f4"],
+        choices=["f1", "f2", "f3", "f4", "f5"],
         default=None,
         help="Executa a cascata de testes desde F1 ate a feature especificada.",
     )
@@ -775,10 +883,63 @@ def main() -> int:
         print_f4_report(f4_data, f4_result, f4_elapsed)
         return 0 if f4_result.wasSuccessful() else 1
 
+    if args.feature == "f5":
+        print("\n[F5] Executando Feature 5 isolada (offline): Processamento e Schema CSV (19 Colunas)...")
+        f5_outcome = run_f5_stage(input_paths=None)
+        if f5_outcome is None:
+            return 1
+        f5_data, f5_result, f5_elapsed = f5_outcome
+        print_f5_report(f5_data, f5_result, f5_elapsed)
+        return 0 if f5_result.wasSuccessful() else 1
+
+    if args.upto == "f5":
+        cascade_out = run_shared_f1_to_f3_cascade(
+            pages=args.pages, delay=args.delay, save_raw=args.save_raw
+        )
+        if cascade_out is None:
+            return 1
+        f1_outcome, f2_outcome, f3_outcome = cascade_out
+        f3_data = f3_outcome[0]
+
+        print("[CASCATA 4/5 - F4] F1..F3 aprovadas. Validando Persistencia Imutavel...")
+        f4_outcome = run_f4_stage(
+            existing_snapshots=f3_data["snapshots"],
+            save_raw_used=args.save_raw,
+        )
+        if f4_outcome is None or not f4_outcome[1].wasSuccessful():
+            print_f1_report(*f1_outcome)
+            print_f2_report(*f2_outcome)
+            print_f3_report(*f3_outcome)
+            if f4_outcome is not None:
+                print_f4_report(*f4_outcome)
+            print("\n[CASCATA INTERROMPIDA] Feature 5 pulada porque a Feature 4 falhou (fail-fast).")
+            return 1
+
+        f4_inputs = [
+            Path(item["path"])
+            for item in f4_outcome[0]["payload"].get("files_validated", [])
+        ]
+        print("[CASCATA 5/5 - F5] F1..F4 aprovadas. Validando Processamento e Schema CSV...")
+        f5_outcome = run_f5_stage(input_paths=f4_inputs)
+        if f5_outcome is None:
+            print_f1_report(*f1_outcome)
+            print_f2_report(*f2_outcome)
+            print_f3_report(*f3_outcome)
+            print_f4_report(*f4_outcome)
+            return 1
+        f5_data, f5_result, f5_elapsed = f5_outcome
+        print_f1_report(*f1_outcome)
+        print_f2_report(*f2_outcome)
+        print_f3_report(*f3_outcome)
+        print_f4_report(*f4_outcome)
+        print_f5_report(f5_data, f5_result, f5_elapsed)
+        return 0 if f5_result.wasSuccessful() else 1
+
     f1_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
     f2_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
     f3_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
     f4_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
+    f5_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
 
     if args.offline:
         batch_paths = discover_latest_batch()
@@ -797,7 +958,7 @@ def main() -> int:
         f1_summary, f2_summary, f3_summary = cascade_out
         f3_data = f3_summary[0]
 
-        print("[CASCATA 4/5 - F4] F1..F3 aprovadas. Validando Persistencia Imutavel...")
+        print("[CASCATA 4/6 - F4] F1..F3 aprovadas. Validando Persistencia Imutavel...")
         f4_summary = run_f4_stage(
             existing_snapshots=f3_data["snapshots"],
             save_raw_used=args.save_raw,
@@ -812,10 +973,31 @@ def main() -> int:
             print_f2_report(*f2_summary)
             print_f3_report(*f3_summary)
             print_f4_report(*f4_summary)
-            print("\n[CASCATA INTERROMPIDA] Validacao de /OFERTAS pulada porque a Feature 4 falhou (fail-fast).")
+            print("\n[CASCATA INTERROMPIDA] Feature 5 e /OFERTAS puladas porque a Feature 4 falhou (fail-fast).")
             return 1
 
-        print("\n[CASCATA 5/5 - /OFERTAS] Reaproveitando snapshots da sessao unica para validacao de abrangencia e amostra...")
+        f4_inputs = [
+            Path(item["path"])
+            for item in f4_summary[0]["payload"].get("files_validated", [])
+        ]
+        print("[CASCATA 5/6 - F5] F1..F4 aprovadas. Validando Processamento e Schema CSV...")
+        f5_summary = run_f5_stage(input_paths=f4_inputs)
+        if f5_summary is None:
+            print_f1_report(*f1_summary)
+            print_f2_report(*f2_summary)
+            print_f3_report(*f3_summary)
+            print_f4_report(*f4_summary)
+            return 1
+        if not f5_summary[1].wasSuccessful():
+            print_f1_report(*f1_summary)
+            print_f2_report(*f2_summary)
+            print_f3_report(*f3_summary)
+            print_f4_report(*f4_summary)
+            print_f5_report(*f5_summary)
+            print("\n[CASCATA INTERROMPIDA] Validacao de /OFERTAS pulada porque a Feature 5 falhou (fail-fast).")
+            return 1
+
+        print("\n[CASCATA 6/6 - /OFERTAS] Reaproveitando snapshots da sessao unica para validacao de abrangencia e amostra...")
         snapshots = f3_data["snapshots"]
         mode_label = f3_data["mode_label"]
         TestOfertasNavegacaoEAbrangencia.LIVE_SNAPSHOTS = snapshots
@@ -835,6 +1017,8 @@ def main() -> int:
         print_f3_report(*f3_summary)
     if f4_summary is not None:
         print_f4_report(*f4_summary)
+    if f5_summary is not None:
+        print_f5_report(*f5_summary)
 
     passed = result.testsRun - len(result.failures) - len(result.errors)
     overall_status = "APROVADO" if result.wasSuccessful() else "REPROVADO"
