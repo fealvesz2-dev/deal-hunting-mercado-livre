@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Coletor principal de ofertas do Mercado Livre (/ofertas) via Chrome MCP (--autoConnect)."""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from mcp_chrome_client import (  # noqa: E402
+    ChromeDevToolsMcpClient,
+    McpClientError,
+    load_extract_script,
+)
+from process_ofertas import process_snapshots  # noqa: E402
+
+DEFAULT_PAGE_DELAY_SECONDS = 2.0
+BLOCKED_URL_MARKERS = (
+    "/captcha/",
+    "web-risk-verification",
+    "/gz/account-verification",
+)
+
+
+class AntiBotChallengeError(McpClientError):
+    """Indica redirecionamento para desafio humano / anti-bot do Mercado Livre."""
+
+    def __init__(self, page_num: int, url: str) -> None:
+        self.page_num = page_num
+        self.url = url
+        self.is_logged_in = "/logged" in url.lower()
+        super().__init__(f"Bloqueio anti-bot/CAPTCHA detectado na pagina {page_num}: {url}")
+
+
+def collect_ofertas_live(
+    pages: int = 10,
+    delay: float = DEFAULT_PAGE_DELAY_SECONDS,
+    save_raw: bool = True,
+    raw_dir: Path | None = None,
+    on_page_collected: Callable[[int, int, dict[str, Any]], None] | None = None,
+) -> tuple[list[tuple[str, dict[str, Any]]], str]:
+    """Abre uma aba dedicada no Chrome local (--autoConnect) e coleta paginas de /ofertas."""
+    extract_fn = load_extract_script(REPO_ROOT)
+    snapshots: list[tuple[str, dict[str, Any]]] = []
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M")
+    target_raw_dir = raw_dir or (REPO_ROOT / "data" / "raw")
+
+    with ChromeDevToolsMcpClient(auto_connect=True) as client:
+        page_id = client.new_page("https://www.mercadolivre.com.br/ofertas#nav-header")
+        keep_tab_open = False
+        try:
+            for p in range(1, pages + 1):
+                target_url = (
+                    "https://www.mercadolivre.com.br/ofertas#nav-header"
+                    if p == 1
+                    else f"https://www.mercadolivre.com.br/ofertas?page={p}"
+                )
+                if p >= 2:
+                    if delay > 0:
+                        time.sleep(delay)
+                    nav_text = client.navigate_page(page_id, target_url)
+                    if any(m in nav_text.lower() for m in BLOCKED_URL_MARKERS):
+                        keep_tab_open = True
+                        raise AntiBotChallengeError(p, nav_text.splitlines()[-1][:300])
+
+                snap = client.evaluate_script(page_id, extract_fn, wait_for_stable_dom=True)
+                meta = snap.setdefault("meta", {})
+                meta["navigation_delay_seconds"] = delay
+                url_now = str(meta.get("url") or "")
+                if any(m in url_now.lower() for m in BLOCKED_URL_MARKERS):
+                    keep_tab_open = True
+                    raise AntiBotChallengeError(p, url_now)
+
+                label = f"live_ofertas_p{p:02d}"
+                if save_raw:
+                    target_raw_dir.mkdir(parents=True, exist_ok=True)
+                    out_file = target_raw_dir / f"ofertas_ml_{stamp}_p{p:02d}.json"
+                    if out_file.exists():
+                        raise FileExistsError(
+                            f"Recusado sobrescrever snapshot existente em data/raw/: {out_file.name}"
+                        )
+                    out_file.write_text(
+                        json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8"
+                    )
+                    label = out_file.name
+
+                if on_page_collected is not None:
+                    on_page_collected(p, pages, snap)
+
+                snapshots.append((label, snap))
+        finally:
+            if not keep_tab_open:
+                try:
+                    client.close_page(page_id)
+                except Exception:
+                    pass
+
+    mode_label = (
+        f"AO VIVO em /ofertas ({pages} paginas, delay={delay:.1f}s, salvo em data/raw/ofertas_ml_{stamp}_p*.json)"
+        if save_raw
+        else f"AO VIVO em /ofertas ({pages} paginas, delay={delay:.1f}s, execucao em memoria)"
+    )
+    return snapshots, mode_label
+
+
+def _default_progress(page_num: int, total_pages: int, snap: dict[str, Any]) -> None:
+    meta = snap.get("meta", {})
+    org = meta.get("organic_cards", "-")
+    pat = meta.get("sponsored_cards", "-")
+    grid = meta.get("grid_items_count", "-")
+    auth = meta.get("authenticated", "-")
+    total = meta.get("total_cards", len(snap.get("cards", [])))
+    print(
+        f"  [Pag {page_num:02d}/{total_pages:02d}] {total:>2} cards ({org} org + {pat} pat) | "
+        f"grid={grid} | auth={auth} | OK"
+    )
+
+
+def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+    parser = argparse.ArgumentParser(
+        description="Coleta ofertas de mercadolivre.com.br/ofertas via Chrome MCP (--autoConnect)."
+    )
+    parser.add_argument(
+        "--pages",
+        type=int,
+        default=10,
+        help="Numero de paginas de /ofertas a coletar (padrao: 10).",
+    )
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=DEFAULT_PAGE_DELAY_SECONDS,
+        help=f"Pausa em segundos entre paginas (padrao: {DEFAULT_PAGE_DELAY_SECONDS:.1f}).",
+    )
+    parser.add_argument(
+        "--no-save-raw",
+        action="store_true",
+        help="Nao salva snapshots JSON em data/raw/.",
+    )
+    parser.add_argument(
+        "--process",
+        action="store_true",
+        help="Processa os snapshots salvos gerando CSV em data/processed/.",
+    )
+    args = parser.parse_args()
+
+    save_raw = not args.no_save_raw
+    if args.process and not save_raw:
+        parser.error("--process exige salvar os snapshots (nao use com --no-save-raw).")
+
+    print(f"Conectando ao Chrome local via --autoConnect (pages={args.pages}, delay={args.delay:.1f}s)...")
+    try:
+        snapshots, mode_label = collect_ofertas_live(
+            pages=args.pages,
+            delay=args.delay,
+            save_raw=save_raw,
+            on_page_collected=_default_progress,
+        )
+    except AntiBotChallengeError as exc:
+        print(f"\n[BLOQUEADO] {exc}")
+        if exc.is_logged_in:
+            print("Sessao autenticada (/logged), mas o Mercado Livre solicitou verificacao humana.")
+        print("A aba foi mantida aberta no Chrome para verificacao manual.")
+        return 1
+    except Exception as exc:
+        print(f"\n[ERRO] {exc}")
+        return 1
+
+    print(f"\nColeta concluida: {mode_label}")
+    if args.process:
+        raw_files = [REPO_ROOT / "data" / "raw" / label for label, _ in snapshots]
+        stamp = raw_files[0].name.replace("ofertas_ml_", "")[:15]
+        out_csv = REPO_ROOT / "data" / "processed" / f"ofertas_ml_{stamp}.csv"
+        return process_snapshots(raw_files, out_csv, sample_per_page=0, random_sample=5)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

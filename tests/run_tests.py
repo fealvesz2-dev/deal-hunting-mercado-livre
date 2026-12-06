@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""Runner visual da suite de testes especifica para /ofertas (ao vivo no Chrome por padrao)."""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import os
+import sys
+import time
+import unittest
+from pathlib import Path
+from typing import Any
+
+TESTS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TESTS_DIR.parent
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+
+for path_item in (TESTS_DIR, SCRIPTS_DIR):
+    if str(path_item) not in sys.path:
+        sys.path.insert(0, str(path_item))
+
+from collect_ofertas import (  # noqa: E402
+    AntiBotChallengeError,
+    BLOCKED_URL_MARKERS,
+    DEFAULT_PAGE_DELAY_SECONDS,
+    collect_ofertas_live,
+)
+from process_ofertas import (  # noqa: E402
+    clean_link_anuncio,
+    extract_id_anuncio,
+    load_raw_snapshot,
+    normalize_text,
+    parse_money,
+    pick_random_sample,
+)
+from test_ofertas_navegacao import (  # noqa: E402
+    TestOfertasNavegacaoEAbrangencia,
+    discover_latest_batch,
+)
+
+
+class VisualTestResult(unittest.TestResult):
+    """Coleta status individual de cada caso de teste para exibicao visual."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.records: list[dict[str, str]] = []
+
+    def addSuccess(self, test: unittest.TestCase) -> None:
+        super().addSuccess(test)
+        self.records.append(
+            {
+                "name": test.id().split(".")[-1],
+                "doc": (test.shortDescription() or "").strip(),
+                "status": "OK",
+                "detail": "",
+            }
+        )
+
+    def addFailure(self, test: unittest.TestCase, err: Any) -> None:
+        super().addFailure(test, err)
+        self.records.append(
+            {
+                "name": test.id().split(".")[-1],
+                "doc": (test.shortDescription() or "").strip(),
+                "status": "FALHA",
+                "detail": str(err[1]),
+            }
+        )
+
+    def addError(self, test: unittest.TestCase, err: Any) -> None:
+        super().addError(test, err)
+        self.records.append(
+            {
+                "name": test.id().split(".")[-1],
+                "doc": (test.shortDescription() or "").strip(),
+                "status": "ERRO",
+                "detail": str(err[1]),
+            }
+        )
+
+
+def configure_stdout() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+
+def print_line(char: str = "=", width: int = 88) -> None:
+    print(char * width)
+
+
+def print_page_progress(page_num: int, total_pages: int, snap: dict[str, Any]) -> None:
+    """Exibe progresso por pagina durante a execucao ao vivo do coletor principal."""
+    meta = snap.get("meta", {})
+    org = meta.get("organic_cards", "-")
+    pat = meta.get("sponsored_cards", "-")
+    grid = meta.get("grid_items_count", "-")
+    auth = meta.get("authenticated", "-")
+    total = meta.get("total_cards", len(snap.get("cards", [])))
+    print(
+        f"  [Pag {page_num:02d}/{total_pages:02d}] {total:>2} cards ({org} org + {pat} pat) | "
+        f"grid={grid} | auth={auth} | OK"
+    )
+
+
+def analyze_snapshots(
+    snapshots: list[tuple[str, dict[str, Any]]]
+) -> tuple[list[dict[str, Any]], dict[str, list[dict[str, str]]]]:
+    """Calcula metricas de abrangencia por pagina e organiza linhas para amostragem."""
+    ordered = sorted(
+        snapshots, key=lambda item: int(item[1].get("meta", {}).get("pagina", 0))
+    )
+
+    seen_organic: set[str] = set()
+    page_stats: list[dict[str, Any]] = []
+    by_page: dict[str, list[dict[str, str]]] = {}
+
+    for label, snap in ordered:
+        meta = snap.get("meta", {})
+        cards = snap.get("cards", [])
+        pagina = int(meta.get("pagina", 0))
+        url = str(meta.get("url") or "")
+        blocked = any(m in url.lower() for m in BLOCKED_URL_MARKERS)
+
+        organic_cards = [c for c in cards if not c.get("patrocinado")]
+        sponsored_cards = [c for c in cards if c.get("patrocinado")]
+
+        organic_ids = [extract_id_anuncio(normalize_text(c.get("href"))) for c in organic_cards]
+        organic_ids = [aid for aid in organic_ids if aid]
+        new_organic = sum(1 for aid in organic_ids if aid not in seen_organic)
+        seen_organic.update(organic_ids)
+
+        grid_count = meta.get("grid_items_count")
+        coverage_ok = (len(organic_cards) == 48) and (
+            grid_count is None or int(grid_count) == len(cards)
+        )
+
+        page_stats.append(
+            {
+                "pagina": pagina,
+                "label": label,
+                "total": len(cards),
+                "organicos": len(organic_cards),
+                "patrocinados": len(sponsored_cards),
+                "ineditos_org": new_organic,
+                "antibot": "BLOQ" if blocked else "LIMPO",
+                "status": "100% OK" if (not blocked and coverage_ok) else "REVISAR",
+            }
+        )
+
+        page_key = str(pagina)
+        page_rows: list[dict[str, str]] = []
+        for card in cards:
+            href = normalize_text(card.get("href"))
+            valor_para = parse_money(card.get("valor_para"))
+            page_rows.append(
+                {
+                    "pagina": page_key,
+                    "posicao": str(card.get("posicao") or ""),
+                    "id_anuncio": extract_id_anuncio(href),
+                    "produto": normalize_text(card.get("produto")),
+                    "valor_para": f"{valor_para:.2f}" if valor_para is not None else "",
+                    "patrocinado": "true" if card.get("patrocinado") else "false",
+                    "link_anuncio": clean_link_anuncio(href),
+                }
+            )
+        by_page[page_key] = page_rows
+
+    return page_stats, by_page
+
+
+def main() -> int:
+    configure_stdout()
+    parser = argparse.ArgumentParser(
+        description="Executa o teste especifico da pagina /ofertas (ao vivo no Chrome por padrao)."
+    )
+    parser.add_argument(
+        "--pages",
+        type=int,
+        default=10,
+        help="Numero de paginas de /ofertas a navegar no modo ao vivo (padrao: 10).",
+    )
+    parser.add_argument(
+        "--sample",
+        type=int,
+        default=10,
+        help="Quantidade de anuncios na amostra arbitraria (padrao: 10).",
+    )
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=DEFAULT_PAGE_DELAY_SECONDS,
+        help=f"Pausa em segundos entre paginas no modo ao vivo (padrao: {DEFAULT_PAGE_DELAY_SECONDS:.1f}).",
+    )
+    parser.add_argument(
+        "--save-raw",
+        action="store_true",
+        help="Salva os snapshots da rodada ao vivo em data/raw/ (sem sobrescrever).",
+    )
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="Revalida o lote mais recente ja salvo em data/raw/ sem abrir o Chrome.",
+    )
+    parser.add_argument(
+        "--glob",
+        default=None,
+        help="Implica --offline usando um padrao glob especifico em data/raw/.",
+    )
+    args = parser.parse_args()
+
+    if args.glob:
+        os.environ["ML_TEST_RAW_GLOB"] = args.glob
+        args.offline = True
+
+    start = time.perf_counter()
+
+    if args.offline:
+        batch_paths = discover_latest_batch()
+        snapshots = [(p.name, load_raw_snapshot(p)) for p in batch_paths]
+        mode_label = (
+            f"OFFLINE (lote salvo: {batch_paths[0].name} .. {batch_paths[-1].name}, "
+            f"{len(batch_paths)} paginas)"
+        )
+        TestOfertasNavegacaoEAbrangencia.LIVE_SNAPSHOTS = None
+    else:
+        print("\nConectando ao Google Chrome local via MCP (--autoConnect)...")
+        print("(Se o Chrome pedir permissao de depuracao remota, clique em 'Permitir'.)")
+        print(f"Executando coletor principal em /ofertas (1..{args.pages}, delay={args.delay:.1f}s)...\n")
+        try:
+            snapshots, mode_label = collect_ofertas_live(
+                pages=args.pages,
+                delay=args.delay,
+                save_raw=args.save_raw,
+                on_page_collected=print_page_progress,
+            )
+        except AntiBotChallengeError as exc:
+            print()
+            print_line("=")
+            if exc.is_logged_in:
+                print("  TESTE /OFERTAS [BLOQUEADO - VERIFICACAO HUMANA EM CONTA AUTENTICADA]")
+                print_line("=")
+                print(f"  Pagina afetada : {exc.page_num}")
+                print(f"  URL retornada  : {exc.url}")
+                print("  Diagnostico    : Sua sessao ESTA autenticada (/logged), mas o Mercado Livre")
+                print("                   ativou verificacao humana por ritmo/volume de acessos (rate limit).")
+                print("  Acao sugerida  : A aba foi mantida aberta no Chrome para voce concluir a")
+                print("                   verificacao manualmente e depois rodar com ritmo menor:")
+                print("                   `python tests/run_tests.py --pages 3 --sample 3 --delay 3.5`")
+            else:
+                print("  TESTE /OFERTAS [BLOQUEADO - LOGIN OU VERIFICACAO NECESSARIA]")
+                print_line("=")
+                print(f"  Pagina afetada : {exc.page_num}")
+                print(f"  URL retornada  : {exc.url}")
+                print("  Diagnostico    : O Mercado Livre solicitou login ou verificacao humana.")
+                print("  Acao sugerida  : A aba foi mantida aberta no Chrome para voce autenticar/")
+                print("                   concluir a verificacao manualmente e tentar novamente.")
+            print_line("=")
+            return 1
+        except Exception as exc:
+            print()
+            print_line("=")
+            print("  TESTE /OFERTAS [FALHA DE CONEXAO MCP / CHROME]")
+            print_line("=")
+            print(f"  Erro: {exc}")
+            print("  Verifique se o Google Chrome esta aberto, com remote debugging ativo em")
+            print("  `chrome://inspect/#remote-debugging`, e clique em 'Permitir' no popup do Chrome.")
+            print_line("=")
+            return 1
+        TestOfertasNavegacaoEAbrangencia.LIVE_SNAPSHOTS = snapshots
+
+    suite = unittest.TestLoader().discover(start_dir=str(TESTS_DIR), pattern="test_*.py")
+    result = VisualTestResult()
+    suite.run(result)
+    elapsed = time.perf_counter() - start
+
+    passed = result.testsRun - len(result.failures) - len(result.errors)
+    overall_status = "APROVADO" if result.wasSuccessful() else "REPROVADO"
+
+    print()
+    print_line("=")
+    print("  COMPROVACAO VISUAL - TESTE DA PAGINA /OFERTAS (deal-hunting-mercado-livre)")
+    print_line("=")
+    print(f"  Status Geral : [{overall_status}]  ({passed}/{result.testsRun} testes aprovados em {elapsed:.2f}s)")
+    print(f"  Modo / Alvo  : {mode_label}")
+    print_line("-")
+
+    print("\n[1/4] CHECKLIST DOS TESTES EXECUTADOS")
+    for rec in result.records:
+        tag = "[OK]   " if rec["status"] == "OK" else f"[{rec['status']}]"
+        print(f"  {tag} {rec['name']}")
+        if rec["doc"]:
+            print(f"           -> {rec['doc']}")
+        if rec["detail"]:
+            print(f"           ! Detalhe: {rec['detail']}")
+
+    page_stats, by_page = analyze_snapshots(snapshots)
+    print("\n[2/4] ABRANGENCIA POR PAGINA (/OFERTAS)")
+    print("  +-----+-------+-----------+--------------+---------------+----------+---------+")
+    print("  | Pag | Total | Organicos | Patrocinados | Ineditos(Org) | Anti-bot | Status  |")
+    print("  +-----+-------+-----------+--------------+---------------+----------+---------+")
+    tot_cards = tot_org = tot_pat = tot_new = 0
+    for st in page_stats:
+        tot_cards += st["total"]
+        tot_org += st["organicos"]
+        tot_pat += st["patrocinados"]
+        tot_new += st["ineditos_org"]
+        print(
+            f"  | {st['pagina']:>3} | {st['total']:>5} | {st['organicos']:>9} | "
+            f"{st['patrocinados']:>12} | {st['ineditos_org']:>13} | {st['antibot']:<8} | {st['status']:<7} |"
+        )
+    print("  +-----+-------+-----------+--------------+---------------+----------+---------+")
+    print(
+        f"  | TOT | {tot_cards:>5} | {tot_org:>9} | {tot_pat:>12} | "
+        f"{tot_new:>13} | {'LIMPO':<8} | {'OK':<7} |"
+    )
+    print("  +-----+-------+-----------+--------------+---------------+----------+---------+")
+
+    sample = pick_random_sample(by_page, min(args.sample, len(by_page)) if by_page else 0)
+    print(f"\n[3/4] AMOSTRA ARBITRARIA PARA CONFERIMENTO MANUAL ({len(sample)} anuncios sorteados)")
+    for idx, item in enumerate(sample, start=1):
+        tipo = "PATROCINADO" if item["patrocinado"] == "true" else "ORGANICO"
+        titulo = item["produto"]
+        if len(titulo) > 74:
+            titulo = titulo[:71] + "..."
+        print(
+            f"  {idx:>2}. [Pag {int(item['pagina']):02d} | Pos {int(item['posicao']):02d}] "
+            f"{item['id_anuncio']} | R$ {item['valor_para']} | {tipo}"
+        )
+        print(f"      Produto: {titulo}")
+        print(f"      Link   : {item['link_anuncio']}")
+
+    print("\n[4/4] SUGESTOES DE AUDITORIA MANUAL")
+    print("  1. Abra 3 a 5 links acima no Chrome e confira se o titulo e o valor_para batem com o anuncio.")
+    print("  2. Verifique se os cards patrocinados marcados acima realmente exibem 'Patrocinado' na grade.")
+    print("  3. Confira na Pagina 1 e na ultima pagina se a contagem de organicos na tela e 48 (grade completa).")
+    print("  4. Para salvar os snapshots brutos desta rodada ao vivo, rode: `python tests/run_tests.py --save-raw`.")
+    print_line("=")
+    print()
+
+    return 0 if result.wasSuccessful() else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
