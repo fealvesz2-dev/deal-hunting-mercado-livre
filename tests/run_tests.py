@@ -61,6 +61,10 @@ from test_f6_e2e_auditoria import (  # noqa: E402
     compute_default_sample_size,
     run_f6_e2e_audit,
 )
+from test_f7_retry_degradada import (  # noqa: E402
+    TestF7RetryPaginaDegradada,
+    run_f7_retry_validation,
+)
 from test_ofertas_navegacao import (  # noqa: E402
     MAX_ORGANIC_PER_PAGE,
     MIN_ORGANIC_PER_PAGE,
@@ -797,6 +801,98 @@ def run_f6_stage(
     return f6_data, result, elapsed
 
 
+def print_f7_report(
+    f7_data: dict[str, Any], result: VisualTestResult, elapsed: float
+) -> None:
+    """Exibe relatorio visual da Feature 7 (Retry Automatico de Paginas Degradadas)."""
+    passed = result.testsRun - len(result.failures) - len(result.errors)
+    overall_status = "APROVADO" if result.wasSuccessful() else "REPROVADO"
+    payload = f7_data["payload"]
+    scenarios = payload.get("scenarios", {})
+    healthy = scenarios.get("healthy_no_retry", {})
+    recover = scenarios.get("degraded_recovers_on_retry", {})
+    limits = scenarios.get("max_retries_and_disabled", {})
+    antibot = scenarios.get("antibot_during_retry", {})
+
+    print()
+    print_line("=")
+    print("  FEATURE 7 (F7) - RETRY AUTOMATICO DE PAGINAS DEGRADADAS")
+    print_line("=")
+    print(
+        f"  Status F7    : [{overall_status}]  "
+        f"({passed}/{result.testsRun} testes aprovados em {elapsed:.2f}s)"
+    )
+    print(f"  Origem       : {payload.get('source')}")
+    print(f"  Artefato     : {f7_data['artifact_path']}")
+    print_line("-")
+
+    print("\n[CHECKLIST F7]")
+    for rec in result.records:
+        tag = "[OK]   " if rec["status"] == "OK" else f"[{rec['status']}]"
+        print(f"  {tag} {rec['name']}")
+        if rec["doc"]:
+            print(f"           -> {rec['doc']}")
+        if rec["detail"]:
+            print(f"           ! Detalhe: {rec['detail']}")
+
+    print("\n[CENARIOS DETERMINISTICOS VALIDADOS (F7)]")
+    print(
+        f"  Saudavel     : retries={healthy.get('retries_used')} | "
+        f"pix_org={healthy.get('pix_organic_cards')} | nav={healthy.get('navigate_calls')}"
+    )
+    print(
+        f"  Recuperacao  : retries={recover.get('retries_used')} | "
+        f"recovered={recover.get('degraded_recovered')} | "
+        f"saved={recover.get('saved_files_count')} (pix_org={recover.get('saved_pix_organic_cards')})"
+    )
+    print(
+        f"  Limites      : exhausted_retries={limits.get('exhausted_retries_used')} "
+        f"(recovered={limits.get('exhausted_recovered')}) | "
+        f"disabled_retries={limits.get('disabled_retries_used')}"
+    )
+    print(
+        f"  Anti-bot     : raised={antibot.get('raised_antibot')} | "
+        f"blocked={antibot.get('telemetry_blocked')} | "
+        f"tab_closed={antibot.get('tab_closed')}"
+    )
+
+    if payload.get("source") == "cascade_from_f1_f6":
+        live_retries = payload.get("live_retries_by_page", {})
+        print("\n[TELEMETRIA AO VIVO DE RETRIES]")
+        if live_retries:
+            for pag, info in live_retries.items():
+                print(f"  Pag {pag}: {info}")
+        else:
+            print("  Nenhuma pagina degradada ocorreu nesta rodada ao vivo.")
+    print_line("=")
+
+
+def run_f7_stage(
+    live_retries_by_page: dict[int, Any] | None = None,
+) -> tuple[dict[str, Any], VisualTestResult, float] | None:
+    """Executa F7 (validacao deterministica de retry de paginas degradadas)."""
+    t0 = time.perf_counter()
+    try:
+        f7_data = run_f7_retry_validation(live_retries_by_page=live_retries_by_page)
+    except Exception as exc:
+        print()
+        print_line("=")
+        print("  TESTE F7 (RETRY PAGINA DEGRADADA) [ERRO]")
+        print_line("=")
+        print(f"  Erro: {exc}")
+        print_line("=")
+        return None
+
+    TestF7RetryPaginaDegradada.LIVE_F7_RESULT = f7_data
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(
+        TestF7RetryPaginaDegradada
+    )
+    result = VisualTestResult()
+    suite.run(result)
+    elapsed = time.perf_counter() - t0
+    return f7_data, result, elapsed
+
+
 def run_f1_validation_from_session(
     telemetry: dict[str, Any], first_snapshot: dict[str, Any]
 ) -> tuple[dict[str, Any], VisualTestResult, float]:
@@ -890,13 +986,13 @@ def main() -> int:
     )
     parser.add_argument(
         "--feature",
-        choices=["f1", "f2", "f3", "f4", "f5", "f6"],
+        choices=["f1", "f2", "f3", "f4", "f5", "f6", "f7"],
         default=None,
         help="Executa apenas a feature especificada de forma isolada.",
     )
     parser.add_argument(
         "--upto",
-        choices=["f1", "f2", "f3", "f4", "f5", "f6"],
+        choices=["f1", "f2", "f3", "f4", "f5", "f6", "f7"],
         default=None,
         help="Executa a cascata de testes desde F1 ate a feature especificada.",
     )
@@ -1102,16 +1198,14 @@ def main() -> int:
         print_f5_report(f5_data, f5_result, f5_elapsed)
         return 0 if f5_result.wasSuccessful() else 1
 
-    if args.feature == "f6":
-        print("\n[F6] Executando Feature 6 isolada (offline): Fluxo E2E e Auditoria Manual...")
-        f6_outcome = run_f6_stage(
-            raw_paths=None, csv_path=None, sample_count=args.sample
-        )
-        if f6_outcome is None:
+    if args.feature == "f7":
+        print("\n[F7] Executando Feature 7 isolada (offline): Retry Automatico de Paginas Degradadas...")
+        f7_outcome = run_f7_stage(live_retries_by_page=None)
+        if f7_outcome is None:
             return 1
-        f6_data, f6_result, f6_elapsed = f6_outcome
-        print_f6_report(f6_data, f6_result, f6_elapsed)
-        return 0 if f6_result.wasSuccessful() else 1
+        f7_data, f7_result, f7_elapsed = f7_outcome
+        print_f7_report(f7_data, f7_result, f7_elapsed)
+        return 0 if f7_result.wasSuccessful() else 1
 
     f1_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
     f2_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
@@ -1136,7 +1230,8 @@ def main() -> int:
         f1_summary, f2_summary, f3_summary = cascade_out
         f3_data = f3_summary[0]
 
-        print("[CASCATA 4/6 - F4] F1..F3 aprovadas. Validando Persistencia Imutavel...")
+        total_stages = 6 if args.upto == "f6" else 7
+        print(f"[CASCATA 4/{total_stages} - F4] F1..F3 aprovadas. Validando Persistencia Imutavel...")
         f4_summary = run_f4_stage(
             existing_snapshots=f3_data["snapshots"],
             save_raw_used=args.save_raw,
@@ -1151,14 +1246,15 @@ def main() -> int:
             print_f2_report(*f2_summary)
             print_f3_report(*f3_summary)
             print_f4_report(*f4_summary)
-            print("\n[CASCATA INTERROMPIDA] Features 5 e 6 puladas porque a Feature 4 falhou (fail-fast).")
+            skipped_label = "Features 5 e 6" if total_stages == 6 else "Features 5, 6 e 7"
+            print(f"\n[CASCATA INTERROMPIDA] {skipped_label} puladas porque a Feature 4 falhou (fail-fast).")
             return 1
 
         f4_inputs = [
             Path(item["path"])
             for item in f4_summary[0]["payload"].get("files_validated", [])
         ]
-        print("[CASCATA 5/6 - F5] F1..F4 aprovadas. Validando Processamento e Schema CSV...")
+        print(f"[CASCATA 5/{total_stages} - F5] F1..F4 aprovadas. Validando Processamento e Schema CSV...")
         f5_summary = run_f5_stage(input_paths=f4_inputs)
         if f5_summary is None:
             print_f1_report(*f1_summary)
@@ -1172,25 +1268,56 @@ def main() -> int:
             print_f3_report(*f3_summary)
             print_f4_report(*f4_summary)
             print_f5_report(*f5_summary)
-            print("\n[CASCATA INTERROMPIDA] Feature 6 pulada porque a Feature 5 falhou (fail-fast).")
+            skipped_label = "Feature 6 pulada" if total_stages == 6 else "Features 6 e 7 puladas"
+            print(f"\n[CASCATA INTERROMPIDA] {skipped_label} porque a Feature 5 falhou (fail-fast).")
             return 1
 
-        print("[CASCATA 6/6 - F6] F1..F5 aprovadas. Validando Fluxo E2E e Auditoria Manual...")
+        print(f"[CASCATA 6/{total_stages} - F6] F1..F5 aprovadas. Validando Fluxo E2E e Auditoria Manual...")
         f6_summary = run_f6_stage(
             raw_paths=f4_inputs,
             csv_path=Path(f5_summary[0]["output_csv"]),
             sample_count=args.sample,
+        )
+        if args.upto == "f6":
+            print_f1_report(*f1_summary)
+            print_f2_report(*f2_summary)
+            print_f3_report(*f3_summary)
+            print_f4_report(*f4_summary)
+            print_f5_report(*f5_summary)
+            if f6_summary is None:
+                return 1
+            f6_data, f6_result, f6_elapsed = f6_summary
+            print_f6_report(f6_data, f6_result, f6_elapsed)
+            return 0 if f6_result.wasSuccessful() else 1
+
+        if f6_summary is None or not f6_summary[1].wasSuccessful():
+            print_f1_report(*f1_summary)
+            print_f2_report(*f2_summary)
+            print_f3_report(*f3_summary)
+            print_f4_report(*f4_summary)
+            print_f5_report(*f5_summary)
+            if f6_summary is not None:
+                print_f6_report(*f6_summary)
+            print("\n[CASCATA INTERROMPIDA] Feature 7 pulada porque a Feature 6 falhou (fail-fast).")
+            return 1
+
+        print("[CASCATA 7/7 - F7] F1..F6 aprovadas. Validando Retry Automatico de Paginas Degradadas...")
+        f7_summary = run_f7_stage(
+            live_retries_by_page=f3_data.get("telemetry", {}).get(
+                "degraded_retries_by_page", {}
+            )
         )
         print_f1_report(*f1_summary)
         print_f2_report(*f2_summary)
         print_f3_report(*f3_summary)
         print_f4_report(*f4_summary)
         print_f5_report(*f5_summary)
-        if f6_summary is None:
+        print_f6_report(*f6_summary)
+        if f7_summary is None:
             return 1
-        f6_data, f6_result, f6_elapsed = f6_summary
-        print_f6_report(f6_data, f6_result, f6_elapsed)
-        return 0 if f6_result.wasSuccessful() else 1
+        f7_data, f7_result, f7_elapsed = f7_summary
+        print_f7_report(f7_data, f7_result, f7_elapsed)
+        return 0 if f7_result.wasSuccessful() else 1
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(
         TestOfertasNavegacaoEAbrangencia

@@ -30,7 +30,7 @@ def save_test_artifact(subdir: str, filename: str, payload: dict[str, Any]) -> P
 
 @dataclass
 class CascadeContext:
-    """Estado compartilhado entre estagios da suite de testes em cascata (F1..F6)."""
+    """Estado compartilhado entre estagios da suite de testes em cascata (F1..F7)."""
 
     f1_result: dict[str, Any] | None = None
     f2_result: dict[str, Any] | None = None
@@ -38,4 +38,5 @@ class CascadeContext:
     f4_result: dict[str, Any] | None = None
     f5_result: dict[str, Any] | None = None
     f6_result: dict[str, Any] | None = None
+    f7_result: dict[str, Any] | None = None
     artifact_paths: dict[str, Path] = field(default_factory=dict)

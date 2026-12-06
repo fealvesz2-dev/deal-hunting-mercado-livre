@@ -17,7 +17,7 @@ No terminal (PowerShell), dentro da pasta do projeto:
 python tests/run_tests.py
 ```
 
-O script executa a suíte completa em **cascata fail-fast (F1 → F2 → F3 → F4 → F5 → F6)** (iniciando pela **Feature 1: Conexão MCP e Sessão Autenticada**, seguindo pelo coletor principal `scripts/collect_ofertas.py` com `--delay 2.0` e `--pages 5` por padrão, validando extração DOM, navegação, persistência imutável, processamento CSV de 19 colunas e rastreabilidade E2E + detecção de página degradada + auditoria manual), abre uma aba dedicada no seu Chrome, navega pelas páginas `1` a `5` de `/ofertas` em tempo real, fecha a aba ao concluir e imprime a **comprovação visual completa**:
+O script executa a suíte completa em **cascata fail-fast (F1 → F2 → F3 → F4 → F5 → F6 → F7)** (iniciando pela **Feature 1: Conexão MCP e Sessão Autenticada**, seguindo pelo coletor principal `scripts/collect_ofertas.py` com `--delay 2.0` e `--pages 5` por padrão, validando extração DOM, navegação, persistência imutável, processamento CSV de 19 colunas, rastreabilidade E2E + detecção de página degradada + auditoria manual e verificação determinística do retry automático), abre uma aba dedicada no seu Chrome, navega pelas páginas `1` a `5` de `/ofertas` em tempo real, fecha a aba ao concluir e imprime a **comprovação visual completa**:
 1. **Checklist dos testes** (`[OK]` / `[FALHA]`) e tempo de execução por estágio.
 2. **Tabela de abrangência por página** (`Total`, `Organicos`, `Patrocinados`, `Ineditos(Org)`, `Pix(Org)`, `Anti-bot` e `Status`).
 3. **Amostra arbitrária** (`3%` dos cards explorados por padrão, ajustável via `--sample N`) com título, preço e link direto para conferimento manual.
@@ -123,9 +123,25 @@ Ou via `unittest` diretamente:
 python -m unittest tests/test_f6_e2e_auditoria.py -v
 ```
 
-Executar a cascata completa **F1 → F2 → F3 → F4 → F5 → F6** em sessão única de produção (equivalente a `python tests/run_tests.py`):
+Executar a cascata **F1 → F2 → F3 → F4 → F5 → F6** em sessão única de produção:
 ```powershell
 python tests/run_tests.py --upto f6
+```
+
+### Feature 7 (F7): Retry Automático de Páginas Degradadas
+Executar apenas a Feature 7 isolada (100% offline/determinística com mocks, validando os 5 cenários de retry em `scripts/collect_ofertas.py` e salvando artefato em `data/tests/f7/`):
+```powershell
+python tests/run_tests.py --feature f7
+```
+
+Ou via `unittest` diretamente:
+```powershell
+python -m unittest tests/test_f7_retry_degradada.py -v
+```
+
+Executar a cascata completa **F1 → F2 → F3 → F4 → F5 → F6 → F7** em sessão única de produção (equivalente a `python tests/run_tests.py`):
+```powershell
+python tests/run_tests.py --upto f7
 ```
 
 ### Artefatos de Teste (`data/tests/`)
