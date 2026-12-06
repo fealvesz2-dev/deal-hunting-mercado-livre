@@ -56,6 +56,11 @@ from test_f5_processamento_csv import (  # noqa: E402
     TestF5ProcessamentoCsv,
     run_f5_csv_processing,
 )
+from test_f6_e2e_auditoria import (  # noqa: E402
+    TestF6E2EAuditoria,
+    compute_default_sample_size,
+    run_f6_e2e_audit,
+)
 from test_ofertas_navegacao import (  # noqa: E402
     MAX_ORGANIC_PER_PAGE,
     MIN_ORGANIC_PER_PAGE,
@@ -641,6 +646,157 @@ def run_f5_stage(
     return f5_data, result, elapsed
 
 
+def print_f6_report(
+    f6_data: dict[str, Any], result: VisualTestResult, elapsed: float
+) -> None:
+    """Exibe relatorio visual da Feature 6 (Fluxo E2E e Auditoria Manual)."""
+    passed = result.testsRun - len(result.failures) - len(result.errors)
+    overall_status = "APROVADO" if result.wasSuccessful() else "REPROVADO"
+    payload = f6_data["payload"]
+    coverage = payload.get("page_coverage", [])
+    mismatches = payload.get("traceability_mismatches", [])
+    missing_pages = payload.get("missing_pages", [])
+
+    print()
+    print_line("=")
+    print("  FEATURE 6 (F6) - FLUXO E2E E AUDITORIA MANUAL")
+    print_line("=")
+    print(
+        f"  Status F6    : [{overall_status}]  "
+        f"({passed}/{result.testsRun} testes aprovados em {elapsed:.2f}s)"
+    )
+    print(
+        f"  Origem       : {payload.get('source')} | "
+        f"csv_source={payload.get('csv_source')}"
+    )
+    print(f"  CSV Validado : {payload.get('csv_path')}")
+    print(f"  Artefato     : {f6_data['artifact_path']}")
+    print_line("-")
+
+    print("\n[CHECKLIST F6]")
+    for rec in result.records:
+        tag = "[OK]   " if rec["status"] == "OK" else f"[{rec['status']}]"
+        print(f"  {tag} {rec['name']}")
+        if rec["doc"]:
+            print(f"           -> {rec['doc']}")
+        if rec["detail"]:
+            print(f"           ! Detalhe: {rec['detail']}")
+
+    print("\n[RASTREABILIDADE E2E (RAW -> CSV)]")
+    print(
+        f"  Volumetria   : raw_cards={payload.get('total_raw_cards')} | "
+        f"unique_raw={payload.get('unique_raw_ids')} | "
+        f"csv_rows={payload.get('csv_rows_count')}"
+    )
+    print(
+        f"  Equivalencia : divergencias={len(mismatches)} | "
+        f"faltando_csv={payload.get('missing_ids_in_csv')} | "
+        f"extras_csv={payload.get('extra_ids_in_csv')} | "
+        f"paginas_ausentes={missing_pages}"
+    )
+
+    print("\n[ABRANGENCIA POR PAGINA (F6)]")
+    print("  +-----+-------+-----------+--------------+---------------+----------+----------+---------+")
+    print("  | Pag | Total | Organicos | Patrocinados | Ineditos(Org) | Pix(Org) | Anti-bot | Status  |")
+    print("  +-----+-------+-----------+--------------+---------------+----------+----------+---------+")
+    tot_cards = tot_org = tot_pat = tot_new = tot_pix_org = 0
+    all_ok = True
+    for st in coverage:
+        tot_cards += int(st.get("total_cards", 0))
+        tot_org += int(st.get("organic_cards", 0))
+        tot_pat += int(st.get("sponsored_cards", 0))
+        tot_new += int(st.get("new_organic_ids", 0))
+        pix_org = int(st.get("pix_organic_cards", 0))
+        tot_pix_org += pix_org
+        antibot = "BLOQ" if st.get("blocked") else "LIMPO"
+        degraded = bool(st.get("degraded_no_pix"))
+        row_ok = (not st.get("blocked")) and bool(st.get("coverage_ok")) and (not degraded)
+        if not row_ok:
+            all_ok = False
+        if degraded:
+            status_str = "DEGRAD."
+        elif row_ok:
+            status_str = "100% OK"
+        else:
+            status_str = "REVISAR"
+        print(
+            f"  | {int(st.get('pagina', 0)):>3} | {int(st.get('total_cards', 0)):>5} | "
+            f"{int(st.get('organic_cards', 0)):>9} | {int(st.get('sponsored_cards', 0)):>12} | "
+            f"{int(st.get('new_organic_ids', 0)):>13} | {pix_org:>8} | {antibot:<8} | {status_str:<7} |"
+        )
+    print("  +-----+-------+-----------+--------------+---------------+----------+----------+---------+")
+    tot_status = "OK" if all_ok else "REVISAR"
+    print(
+        f"  | TOT | {tot_cards:>5} | {tot_org:>9} | {tot_pat:>12} | "
+        f"{tot_new:>13} | {tot_pix_org:>8} | {'LIMPO':<8} | {tot_status:<7} |"
+    )
+    print("  +-----+-------+-----------+--------------+---------------+----------+----------+---------+")
+    degraded_pages = payload.get("degraded_pages", [])
+    if degraded_pages:
+        print(
+            f"  [ALERTA] Paginas degradadas (fallback sem preco 'no Pix' nos organicos): {degraded_pages}"
+        )
+
+    audit_sample = payload.get("audit_sample", [])
+    sample_mode_label = (
+        "3% dos cards" if payload.get("sample_mode") == "auto_3pct" else "manual"
+    )
+    print(
+        f"\n[AMOSTRA ARBITRARIA PARA AUDITORIA MANUAL ({len(audit_sample)} anuncios do CSV | modo={sample_mode_label})]"
+    )
+    for idx, item in enumerate(audit_sample, start=1):
+        tipo = "PATROCINADO" if item.get("patrocinado") == "true" else "ORGANICO"
+        match_lbl = "OK" if item.get("raw_match") else "DIVERGENTE"
+        titulo = str(item.get("produto") or "")
+        if len(titulo) > 70:
+            titulo = titulo[:67] + "..."
+        pag = int(item["pagina"]) if str(item.get("pagina", "")).isdigit() else 0
+        pos = int(item["posicao"]) if str(item.get("posicao", "")).isdigit() else 0
+        print(
+            f"  {idx:>2}. [Pag {pag:02d} | Pos {pos:02d}] "
+            f"{item.get('id_anuncio')} | R$ {item.get('valor_para')} | {tipo} | raw_match={match_lbl}"
+        )
+        print(f"      Produto: {titulo}")
+        print(f"      Link   : {item.get('link_anuncio')}")
+
+    print("\n[SUGESTOES DE AUDITORIA MANUAL]")
+    print("  1. Abra os links sorteados acima no Chrome e confira se o titulo e o valor_para batem com o anuncio.")
+    print("  2. Verifique se os cards marcados como PATROCINADO realmente exibem 'Patrocinado' na grade.")
+    print("  3. Confira na Pagina 1 e na ultima pagina se a contagem de organicos esta entre 45 e 48 (100% da grade exibida).")
+    print("  4. Para salvar os snapshots brutos desta rodada ao vivo em data/raw/, rode: `python tests/run_tests.py --save-raw`.")
+    print_line("=")
+
+
+def run_f6_stage(
+    raw_paths: list[Path] | None = None,
+    csv_path: Path | None = None,
+    sample_count: int | None = None,
+) -> tuple[dict[str, Any], VisualTestResult, float] | None:
+    """Executa F6 (isolado offline ou sobre arquivos validados por F4/F5)."""
+    t0 = time.perf_counter()
+    try:
+        f6_data = run_f6_e2e_audit(
+            raw_paths=raw_paths,
+            csv_path=csv_path,
+            sample_count=sample_count,
+        )
+    except Exception as exc:
+        print()
+        print_line("=")
+        print("  TESTE F6 (E2E E AUDITORIA) [ERRO]")
+        print_line("=")
+        print(f"  Erro: {exc}")
+        print_line("=")
+        return None
+
+    TestF6E2EAuditoria.LIVE_F6_RESULT = f6_data
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestF6E2EAuditoria)
+    result = VisualTestResult()
+    suite.run(result)
+    elapsed = time.perf_counter() - t0
+    return f6_data, result, elapsed
+
+
 def run_f1_validation_from_session(
     telemetry: dict[str, Any], first_snapshot: dict[str, Any]
 ) -> tuple[dict[str, Any], VisualTestResult, float]:
@@ -734,27 +890,27 @@ def main() -> int:
     )
     parser.add_argument(
         "--feature",
-        choices=["f1", "f2", "f3", "f4", "f5"],
+        choices=["f1", "f2", "f3", "f4", "f5", "f6"],
         default=None,
         help="Executa apenas a feature especificada de forma isolada.",
     )
     parser.add_argument(
         "--upto",
-        choices=["f1", "f2", "f3", "f4", "f5"],
+        choices=["f1", "f2", "f3", "f4", "f5", "f6"],
         default=None,
         help="Executa a cascata de testes desde F1 ate a feature especificada.",
     )
     parser.add_argument(
         "--pages",
         type=int,
-        default=3,
-        help="Numero de paginas de /ofertas a navegar no modo ao vivo (padrao: 3).",
+        default=5,
+        help="Numero de paginas de /ofertas a navegar no modo ao vivo (padrao: 5).",
     )
     parser.add_argument(
         "--sample",
         type=int,
-        default=3,
-        help="Quantidade de anuncios na amostra arbitraria (padrao: 3).",
+        default=None,
+        help="Quantidade de anuncios na amostra arbitraria (padrao: 3%% dos cards explorados).",
     )
     parser.add_argument(
         "--delay",
@@ -892,6 +1048,17 @@ def main() -> int:
         print_f5_report(f5_data, f5_result, f5_elapsed)
         return 0 if f5_result.wasSuccessful() else 1
 
+    if args.feature == "f6":
+        print("\n[F6] Executando Feature 6 isolada (offline): Fluxo E2E e Auditoria Manual...")
+        f6_outcome = run_f6_stage(
+            raw_paths=None, csv_path=None, sample_count=args.sample
+        )
+        if f6_outcome is None:
+            return 1
+        f6_data, f6_result, f6_elapsed = f6_outcome
+        print_f6_report(f6_data, f6_result, f6_elapsed)
+        return 0 if f6_result.wasSuccessful() else 1
+
     if args.upto == "f5":
         cascade_out = run_shared_f1_to_f3_cascade(
             pages=args.pages, delay=args.delay, save_raw=args.save_raw
@@ -935,6 +1102,17 @@ def main() -> int:
         print_f5_report(f5_data, f5_result, f5_elapsed)
         return 0 if f5_result.wasSuccessful() else 1
 
+    if args.feature == "f6":
+        print("\n[F6] Executando Feature 6 isolada (offline): Fluxo E2E e Auditoria Manual...")
+        f6_outcome = run_f6_stage(
+            raw_paths=None, csv_path=None, sample_count=args.sample
+        )
+        if f6_outcome is None:
+            return 1
+        f6_data, f6_result, f6_elapsed = f6_outcome
+        print_f6_report(f6_data, f6_result, f6_elapsed)
+        return 0 if f6_result.wasSuccessful() else 1
+
     f1_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
     f2_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
     f3_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
@@ -973,7 +1151,7 @@ def main() -> int:
             print_f2_report(*f2_summary)
             print_f3_report(*f3_summary)
             print_f4_report(*f4_summary)
-            print("\n[CASCATA INTERROMPIDA] Feature 5 e /OFERTAS puladas porque a Feature 4 falhou (fail-fast).")
+            print("\n[CASCATA INTERROMPIDA] Features 5 e 6 puladas porque a Feature 4 falhou (fail-fast).")
             return 1
 
         f4_inputs = [
@@ -994,13 +1172,25 @@ def main() -> int:
             print_f3_report(*f3_summary)
             print_f4_report(*f4_summary)
             print_f5_report(*f5_summary)
-            print("\n[CASCATA INTERROMPIDA] Validacao de /OFERTAS pulada porque a Feature 5 falhou (fail-fast).")
+            print("\n[CASCATA INTERROMPIDA] Feature 6 pulada porque a Feature 5 falhou (fail-fast).")
             return 1
 
-        print("\n[CASCATA 6/6 - /OFERTAS] Reaproveitando snapshots da sessao unica para validacao de abrangencia e amostra...")
-        snapshots = f3_data["snapshots"]
-        mode_label = f3_data["mode_label"]
-        TestOfertasNavegacaoEAbrangencia.LIVE_SNAPSHOTS = snapshots
+        print("[CASCATA 6/6 - F6] F1..F5 aprovadas. Validando Fluxo E2E e Auditoria Manual...")
+        f6_summary = run_f6_stage(
+            raw_paths=f4_inputs,
+            csv_path=Path(f5_summary[0]["output_csv"]),
+            sample_count=args.sample,
+        )
+        print_f1_report(*f1_summary)
+        print_f2_report(*f2_summary)
+        print_f3_report(*f3_summary)
+        print_f4_report(*f4_summary)
+        print_f5_report(*f5_summary)
+        if f6_summary is None:
+            return 1
+        f6_data, f6_result, f6_elapsed = f6_summary
+        print_f6_report(f6_data, f6_result, f6_elapsed)
+        return 0 if f6_result.wasSuccessful() else 1
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(
         TestOfertasNavegacaoEAbrangencia
@@ -1062,7 +1252,15 @@ def main() -> int:
     )
     print("  +-----+-------+-----------+--------------+---------------+----------+---------+")
 
-    sample = pick_random_sample(by_page, min(args.sample, len(by_page)) if by_page else 0)
+    offline_sample_count = (
+        compute_default_sample_size(tot_cards)
+        if args.sample is None
+        else max(args.sample, 0)
+    )
+    total_by_page_rows = sum(len(v) for v in by_page.values())
+    sample = pick_random_sample(
+        by_page, min(offline_sample_count, total_by_page_rows) if by_page else 0
+    )
     print(f"\n[3/4] AMOSTRA ARBITRARIA PARA CONFERIMENTO MANUAL ({len(sample)} anuncios sorteados)")
     for idx, item in enumerate(sample, start=1):
         tipo = "PATROCINADO" if item["patrocinado"] == "true" else "ORGANICO"
