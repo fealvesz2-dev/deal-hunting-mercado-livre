@@ -35,6 +35,10 @@ from process_ofertas import (  # noqa: E402
     parse_money,
     pick_random_sample,
 )
+from test_f1_conexao_mcp import (  # noqa: E402
+    TestF1ConexaoMcpESessaoAutenticada,
+    run_f1_live_probe,
+)
 from test_ofertas_navegacao import (  # noqa: E402
     MAX_ORGANIC_PER_PAGE,
     MIN_ORGANIC_PER_PAGE,
@@ -173,22 +177,139 @@ def analyze_snapshots(
     return page_stats, by_page
 
 
+def print_antibot_error(exc: AntiBotChallengeError, stage_label: str = "/OFERTAS") -> None:
+    """Exibe diagnostico padronizado quando o Mercado Livre solicita login ou desafio humano."""
+    print()
+    print_line("=")
+    if exc.is_logged_in:
+        print(f"  TESTE {stage_label} [BLOQUEADO - VERIFICACAO HUMANA EM CONTA AUTENTICADA]")
+        print_line("=")
+        print(f"  Pagina afetada : {exc.page_num}")
+        print(f"  URL retornada  : {exc.url}")
+        print("  Diagnostico    : Sua sessao ESTA autenticada (/logged), mas o Mercado Livre")
+        print("                   ativou verificacao humana por ritmo/volume de acessos (rate limit).")
+        print("  Acao sugerida  : A aba foi mantida aberta no Chrome para voce concluir a")
+        print("                   verificacao manualmente e depois rodar com ritmo menor:")
+        print("                   `python tests/run_tests.py --pages 3 --sample 3 --delay 3.5`")
+    else:
+        print(f"  TESTE {stage_label} [BLOQUEADO - LOGIN OU VERIFICACAO NECESSARIA]")
+        print_line("=")
+        print(f"  Pagina afetada : {exc.page_num}")
+        print(f"  URL retornada  : {exc.url}")
+        print("  Diagnostico    : O Mercado Livre solicitou login ou verificacao humana.")
+        print("  Acao sugerida  : A aba foi mantida aberta no Chrome para voce autenticar/")
+        print("                   concluir a verificacao manualmente e tentar novamente.")
+    print_line("=")
+
+
+def print_mcp_connection_error(exc: Exception, stage_label: str = "/OFERTAS") -> None:
+    """Exibe diagnostico padronizado para falha de conexao MCP / Chrome."""
+    print()
+    print_line("=")
+    print(f"  TESTE {stage_label} [FALHA DE CONEXAO MCP / CHROME]")
+    print_line("=")
+    print(f"  Erro: {exc}")
+    print("  Verifique se o Google Chrome esta aberto, com remote debugging ativo em")
+    print("  `chrome://inspect/#remote-debugging`, e clique em 'Permitir' no popup do Chrome.")
+    print_line("=")
+
+
+def print_f1_report(
+    f1_data: dict[str, Any], result: VisualTestResult, elapsed: float
+) -> None:
+    """Exibe relatorio visual da Feature 1 (Conexao MCP e Sessao Autenticada)."""
+    passed = result.testsRun - len(result.failures) - len(result.errors)
+    overall_status = "APROVADO" if result.wasSuccessful() else "REPROVADO"
+    payload = f1_data["payload"]
+    meta = payload.get("snapshot", {}).get("meta", {})
+    timings = payload.get("timings", {})
+    tools = payload.get("tools", [])
+
+    print()
+    print_line("=")
+    print("  FEATURE 1 (F1) - CONEXAO CHROME MCP E SESSAO AUTENTICADA")
+    print_line("=")
+    print(
+        f"  Status F1    : [{overall_status}]  "
+        f"({passed}/{result.testsRun} testes aprovados em {elapsed:.2f}s)"
+    )
+    print(f"  Artefato     : {f1_data['artifact_path']}")
+    print_line("-")
+
+    print("\n[CHECKLIST F1]")
+    for rec in result.records:
+        tag = "[OK]   " if rec["status"] == "OK" else f"[{rec['status']}]"
+        print(f"  {tag} {rec['name']}")
+        if rec["doc"]:
+            print(f"           -> {rec['doc']}")
+        if rec["detail"]:
+            print(f"           ! Detalhe: {rec['detail']}")
+
+    print("\n[DETALHES DA SESSAO AO VIVO]")
+    print(f"  MCP Tools    : {len(tools)} disponiveis ({', '.join(tools[:6])}{'...' if len(tools) > 6 else ''})")
+    print(f"  Page ID      : {payload.get('page_id')} (aba fechada={payload.get('tab_closed')})")
+    print(f"  URL          : {meta.get('url', '')}")
+    print(f"  Titulo       : {meta.get('title', '')}")
+    print(f"  Autenticado  : {meta.get('authenticated')}")
+    print(
+        f"  Tempos (s)   : connect={timings.get('t_connect_s', '-')} | "
+        f"new_page={timings.get('t_new_page_s', '-')} | "
+        f"eval={timings.get('t_eval_s', '-')} | "
+        f"total={timings.get('t_total_s', '-')}"
+    )
+    print_line("=")
+
+
+def run_f1_stage() -> tuple[dict[str, Any], VisualTestResult, float] | None:
+    """Executa F1 ao vivo com tratamento padronizado de erros; retorna None em caso de bloqueio/conexao."""
+    t0 = time.perf_counter()
+    try:
+        f1_data = run_f1_live_probe()
+    except AntiBotChallengeError as exc:
+        print_antibot_error(exc, stage_label="F1 (MCP / SESSAO)")
+        return None
+    except Exception as exc:
+        print_mcp_connection_error(exc, stage_label="F1 (MCP / SESSAO)")
+        return None
+
+    TestF1ConexaoMcpESessaoAutenticada.LIVE_F1_RESULT = f1_data
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(
+        TestF1ConexaoMcpESessaoAutenticada
+    )
+    result = VisualTestResult()
+    suite.run(result)
+    elapsed = time.perf_counter() - t0
+    return f1_data, result, elapsed
+
+
 def main() -> int:
     configure_stdout()
     parser = argparse.ArgumentParser(
-        description="Executa o teste especifico da pagina /ofertas (ao vivo no Chrome por padrao)."
+        description="Executa a suite de testes em cascata ou por feature (ao vivo no Chrome por padrao)."
+    )
+    parser.add_argument(
+        "--feature",
+        choices=["f1"],
+        default=None,
+        help="Executa apenas a feature especificada de forma isolada.",
+    )
+    parser.add_argument(
+        "--upto",
+        choices=["f1"],
+        default=None,
+        help="Executa a cascata de testes desde F1 ate a feature especificada.",
     )
     parser.add_argument(
         "--pages",
         type=int,
-        default=10,
-        help="Numero de paginas de /ofertas a navegar no modo ao vivo (padrao: 10).",
+        default=3,
+        help="Numero de paginas de /ofertas a navegar no modo ao vivo (padrao: 3).",
     )
     parser.add_argument(
         "--sample",
         type=int,
-        default=10,
-        help="Quantidade de anuncios na amostra arbitraria (padrao: 10).",
+        default=3,
+        help="Quantidade de anuncios na amostra arbitraria (padrao: 3).",
     )
     parser.add_argument(
         "--delay",
@@ -219,6 +340,18 @@ def main() -> int:
 
     start = time.perf_counter()
 
+    if args.feature == "f1" or args.upto == "f1":
+        print("\n[F1] Executando Feature 1: Conexao Chrome MCP (--autoConnect) e Sessao Autenticada...")
+        print("(Se o Chrome pedir permissao de depuracao remota, clique em 'Permitir'.)")
+        f1_outcome = run_f1_stage()
+        if f1_outcome is None:
+            return 1
+        f1_data, f1_result, f1_elapsed = f1_outcome
+        print_f1_report(f1_data, f1_result, f1_elapsed)
+        return 0 if f1_result.wasSuccessful() else 1
+
+    f1_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
+
     if args.offline:
         batch_paths = discover_latest_batch()
         snapshots = [(p.name, load_raw_snapshot(p)) for p in batch_paths]
@@ -228,9 +361,20 @@ def main() -> int:
         )
         TestOfertasNavegacaoEAbrangencia.LIVE_SNAPSHOTS = None
     else:
-        print("\nConectando ao Google Chrome local via MCP (--autoConnect)...")
+        print("\n[CASCATA 1/2 - F1] Validando Conexao Chrome MCP (--autoConnect) e Sessao Autenticada...")
         print("(Se o Chrome pedir permissao de depuracao remota, clique em 'Permitir'.)")
-        print(f"Executando coletor principal em /ofertas (1..{args.pages}, delay={args.delay:.1f}s)...\n")
+        f1_outcome = run_f1_stage()
+        if f1_outcome is None:
+            print("\n[CASCATA INTERROMPIDA] Estagios seguintes cancelados devido a falha na Feature 1.")
+            return 1
+        f1_data, f1_result, f1_elapsed = f1_outcome
+        f1_summary = f1_outcome
+        if not f1_result.wasSuccessful():
+            print_f1_report(f1_data, f1_result, f1_elapsed)
+            print("\n[CASCATA INTERROMPIDA] Estagios seguintes pulados porque a Feature 1 falhou (fail-fast).")
+            return 1
+
+        print(f"\n[CASCATA 2/2 - /OFERTAS] F1 aprovada ({f1_elapsed:.2f}s). Executando coletor principal (1..{args.pages}, delay={args.delay:.1f}s)...\n")
         try:
             snapshots, mode_label = collect_ofertas_live(
                 pages=args.pages,
@@ -239,44 +383,22 @@ def main() -> int:
                 on_page_collected=print_page_progress,
             )
         except AntiBotChallengeError as exc:
-            print()
-            print_line("=")
-            if exc.is_logged_in:
-                print("  TESTE /OFERTAS [BLOQUEADO - VERIFICACAO HUMANA EM CONTA AUTENTICADA]")
-                print_line("=")
-                print(f"  Pagina afetada : {exc.page_num}")
-                print(f"  URL retornada  : {exc.url}")
-                print("  Diagnostico    : Sua sessao ESTA autenticada (/logged), mas o Mercado Livre")
-                print("                   ativou verificacao humana por ritmo/volume de acessos (rate limit).")
-                print("  Acao sugerida  : A aba foi mantida aberta no Chrome para voce concluir a")
-                print("                   verificacao manualmente e depois rodar com ritmo menor:")
-                print("                   `python tests/run_tests.py --pages 3 --sample 3 --delay 3.5`")
-            else:
-                print("  TESTE /OFERTAS [BLOQUEADO - LOGIN OU VERIFICACAO NECESSARIA]")
-                print_line("=")
-                print(f"  Pagina afetada : {exc.page_num}")
-                print(f"  URL retornada  : {exc.url}")
-                print("  Diagnostico    : O Mercado Livre solicitou login ou verificacao humana.")
-                print("  Acao sugerida  : A aba foi mantida aberta no Chrome para voce autenticar/")
-                print("                   concluir a verificacao manualmente e tentar novamente.")
-            print_line("=")
+            print_antibot_error(exc, stage_label="/OFERTAS")
             return 1
         except Exception as exc:
-            print()
-            print_line("=")
-            print("  TESTE /OFERTAS [FALHA DE CONEXAO MCP / CHROME]")
-            print_line("=")
-            print(f"  Erro: {exc}")
-            print("  Verifique se o Google Chrome esta aberto, com remote debugging ativo em")
-            print("  `chrome://inspect/#remote-debugging`, e clique em 'Permitir' no popup do Chrome.")
-            print_line("=")
+            print_mcp_connection_error(exc, stage_label="/OFERTAS")
             return 1
         TestOfertasNavegacaoEAbrangencia.LIVE_SNAPSHOTS = snapshots
 
-    suite = unittest.TestLoader().discover(start_dir=str(TESTS_DIR), pattern="test_*.py")
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(
+        TestOfertasNavegacaoEAbrangencia
+    )
     result = VisualTestResult()
     suite.run(result)
     elapsed = time.perf_counter() - start
+
+    if f1_summary is not None:
+        print_f1_report(*f1_summary)
 
     passed = result.testsRun - len(result.failures) - len(result.errors)
     overall_status = "APROVADO" if result.wasSuccessful() else "REPROVADO"
