@@ -17,17 +17,40 @@ No terminal (PowerShell), dentro da pasta do projeto:
 python tests/run_tests.py
 ```
 
-O script executa diretamente o coletor principal (`scripts/collect_ofertas.py` com `--delay 2.0` por padrão), abre uma aba dedicada no seu Chrome, navega pelas páginas `1` a `10` de `/ofertas` em tempo real, fecha a aba ao concluir e imprime uma **comprovação visual completa**:
-1. **Checklist dos testes** (`[OK]` / `[FALHA]`) e tempo de execução.
+O script executa a suíte em **cascata fail-fast** (iniciando pela **Feature 1: Conexão MCP e Sessão Autenticada** e seguindo para o coletor principal `scripts/collect_ofertas.py` com `--delay 2.0` e `--pages 3` por padrão), abre uma aba dedicada no seu Chrome, navega pelas páginas `1` a `3` de `/ofertas` em tempo real, fecha a aba ao concluir e imprime uma **comprovação visual completa**:
+1. **Checklist dos testes** (`[OK]` / `[FALHA]`) e tempo de execução por estágio.
 2. **Tabela de abrangência por página** (`Total`, `Organicos`, `Patrocinados`, `Ineditos(Org)`, `Anti-bot` e `Status`).
-3. **Amostra arbitrária** (10 anúncios sorteados, 1 por página) com título, preço e link direto para conferimento manual.
+3. **Amostra arbitrária** (3 anúncios sorteados por padrão, 1 por página) com título, preço e link direto para conferimento manual.
 4. **Sugestões de auditoria manual**.
+
+---
+
+## Execução por Feature (Isolada ou Cascata)
+
+### Feature 1 (F1): Conexão Chrome MCP e Sessão Autenticada
+Executar apenas a Feature 1 ao vivo (salva artefato em `data/tests/f1/`):
+```powershell
+python tests/run_tests.py --feature f1
+```
+
+Ou via `unittest` diretamente:
+```powershell
+python -m unittest tests/test_f1_conexao_mcp.py -v
+```
+
+### Artefatos de Teste (`data/tests/`)
+Cada execução ao vivo salva o snapshot/relatório bruto da feature no diretório dedicado `data/tests/<feature>/` (ex.: `data/tests/f1/f1_conexao_mcp_YYYY-MM-DD_HHMMSS.json`), sem sobrescrever arquivos existentes e sem poluir `data/raw/`.
 
 ---
 
 ## Opções úteis
 
-Testar rapidamente apenas 3 páginas ao vivo com pausa maior entre páginas (evita rate limit):
+Rodar a cascata completa com 10 páginas (ou a quantidade desejada):
+```powershell
+python tests/run_tests.py --pages 10 --sample 10 --delay 2.0
+```
+
+Testar rapidamente 3 páginas ao vivo com pausa maior entre páginas (evita rate limit):
 ```powershell
 python tests/run_tests.py --pages 3 --sample 3 --delay 3.0
 ```
