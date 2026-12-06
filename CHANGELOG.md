@@ -10,6 +10,7 @@
 - Coletas de 10 páginas validadas em `data/raw/` e `data/processed/`.
 - Suíte modular em cascata *fail-fast* iniciada com a Feature 1 (`tests/test_f1_conexao_mcp.py` e `tests/cascade_context.py`), persistência de artefatos de teste em `data/tests/` e suporte a `--feature f1` com padrão `--pages 3` em `tests/run_tests.py`.
 - Feature 2 de testes (`tests/test_f2_extracao_dom.py`) validando extração DOM de `/ofertas` (metadados, grade, 14 campos por card e seletores ativos), suporte a `--feature f2` e `--upto f2` com cascata `F1 → F2` reaproveitando snapshot e artefatos em `data/tests/f2/`.
+- Feature 3 de testes (`tests/test_f3_navegacao_paginacao.py`) validando navegação multi-página (`1..N`), controle de ritmo (`--delay 2.0`), renovação orgânica e artefatos em `data/tests/f3/`, com suporte a `--feature f3`, `--upto f3`, parâmetro opcional `telemetry` em `scripts/collect_ofertas.py` e execução da cascata `F1 → F2 → F3` em sessão única de produção (1 permissão no Chrome).
 
 ### Alterado
 - Configuração do MCP `chrome-devtools` (`.agent/plugins/chrome-devtools/mcp_config.json` e `.codex/config.toml`) atualizada com `--autoConnect` para anexação à instância local do Chrome autenticada, validando paginação de ofertas (páginas 1 a 3) e páginas de produto sem bloqueio anti-bot.
