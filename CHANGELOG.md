@@ -12,5 +12,8 @@
 ### Alterado
 - Configuração do MCP `chrome-devtools` (`.agent/plugins/chrome-devtools/mcp_config.json` e `.codex/config.toml`) atualizada com `--autoConnect` para anexação à instância local do Chrome autenticada, validando paginação de ofertas (páginas 1 a 3) e páginas de produto sem bloqueio anti-bot.
 
+### Corrigido
+- Critério de abrangência orgânica em `tests/test_ofertas_navegacao.py` e `tests/run_tests.py` ajustado para faixa `45..48` orgânicos por página (mantendo a exigência de `total_cards == grid_items_count`), refletindo variações naturais da grade do Mercado Livre.
+
 ### Removido
 - Arquivo `.agent/mcp.json`, substituído pelo plugin nativo do workspace.
