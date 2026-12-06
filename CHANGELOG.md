@@ -10,6 +10,9 @@
   - Validação unitária e determinística offline (mocks) cobrindo `resolve_target_pages`, `format_pagination_summary`, modo dinâmico padrão (`pages=None`), ordem de notificação pré-navegação, override arbitrário (`--pages 3`), teto automático (`--pages 25` → `explicit_capped`), fallback via `next_url`, página única e parada antecipada sem `next_url`.
   - Integração na suíte em cascata *fail-fast* (`F1 → F8`) em `tests/run_tests.py` e `tests/cascade_context.py`, com `--feature f8`, `--upto f8`, validação da telemetria ao vivo de paginação em `/ofertas` (reutilizando a sessão única) e artefatos em `data/tests/f8/`.
 
+### Alterado
+- `tests/test_f3_navegacao_paginacao.py`: removido o teto hardcoded `20` na validação de `next_url`, passando a usar `meta.get("total_pages_detected")` dinamicamente.
+
 ## [0.1.0] - 2026-12-06
 ### Adicionado
 - Estrutura inicial AI-ready do repositório (Antigravity + Codex).
