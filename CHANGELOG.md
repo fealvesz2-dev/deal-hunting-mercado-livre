@@ -6,6 +6,9 @@
   - `scripts/extract_poly_cards.js` agora inspeciona `.andes-pagination` (`.andes-pagination__page-count` e botões/links `.andes-pagination__button`) retornando `total_pages_detected` e `pagination_source` em `meta`, sem alterar as 10 chaves anteriores nem os 14 campos de card.
   - `scripts/collect_ofertas.py` atualizado com modo dinâmico como comportamento padrão (`--pages` opcional com `default=None`, `resolve_target_pages`, `format_pagination_summary`, callback `on_pagination_detected`, teto automático `min(N, total_pages_detected)` quando `--pages N` excede o total disponível, fallback seguro via `next_url` com teto `MAX_DYNAMIC_FALLBACK_PAGES = 50` e telemetria de paginação).
   - Exibição direta pré-navegação informando o total disponível e a relação de páginas a navegar (ex.: `Paginacao /ofertas: 20 paginas disponiveis | Navegando 03/20 paginas.`).
+- **Feature 8 de testes (`tests/test_f8_paginacao_dinamica.py`):**
+  - Validação unitária e determinística offline (mocks) cobrindo `resolve_target_pages`, `format_pagination_summary`, modo dinâmico padrão (`pages=None`), ordem de notificação pré-navegação, override arbitrário (`--pages 3`), teto automático (`--pages 25` → `explicit_capped`), fallback via `next_url`, página única e parada antecipada sem `next_url`.
+  - Integração na suíte em cascata *fail-fast* (`F1 → F8`) em `tests/run_tests.py` e `tests/cascade_context.py`, com `--feature f8`, `--upto f8`, validação da telemetria ao vivo de paginação em `/ofertas` (reutilizando a sessão única) e artefatos em `data/tests/f8/`.
 
 ## [0.1.0] - 2026-12-06
 ### Adicionado
