@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "exemplo-filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "./docs"],
+      "disabled": true
+    }
+  }
+}

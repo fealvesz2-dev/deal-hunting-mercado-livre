@@ -1,0 +1,10 @@
+{
+  "hooks": [
+    {
+      "event": "after_file_edit",
+      "description": "Exemplo: rodar uma verificação automática sempre que o agente editar um arquivo",
+      "command": "echo 'Arquivo alterado — pronto para validação'",
+      "enabled": false
+    }
+  ]
+}
