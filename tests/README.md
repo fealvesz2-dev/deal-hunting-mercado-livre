@@ -75,6 +75,22 @@ Executar a cascata **F1 → F2 → F3** em **sessão única de produção** (1 �
 python tests/run_tests.py --upto f3
 ```
 
+### Feature 4 (F4): Persistência Imutável (`data/raw/`)
+Executar apenas a Feature 4 isolada (offline sobre o último lote de `data/raw/` usando diretório isolado de sonda em `data/tests/f4/`):
+```powershell
+python tests/run_tests.py --feature f4
+```
+
+Ou via `unittest` diretamente:
+```powershell
+python -m unittest tests/test_f4_persistencia_raw.py -v
+```
+
+Executar a cascata **F1 → F2 → F3 → F4** em sessão única de produção:
+```powershell
+python tests/run_tests.py --upto f4
+```
+
 ### Artefatos de Teste (`data/tests/`)
 Cada execução ao vivo salva o snapshot/relatório bruto da feature no diretório dedicado `data/tests/<feature>/` (ex.: `data/tests/f1/f1_conexao_mcp_YYYY-MM-DD_HHMMSS.json`), sem sobrescrever arquivos existentes e sem poluir `data/raw/`.
 

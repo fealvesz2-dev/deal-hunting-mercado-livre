@@ -41,6 +41,22 @@ class AntiBotChallengeError(McpClientError):
         super().__init__(f"Bloqueio anti-bot/CAPTCHA detectado na pagina {page_num}: {url}")
 
 
+def save_raw_snapshot(
+    snap: dict[str, Any], raw_dir: Path, stamp: str, page_num: int
+) -> Path:
+    """Salva snapshot JSON bruto em raw_dir sem permitir sobrescrita de arquivos existentes."""
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    out_file = raw_dir / f"ofertas_ml_{stamp}_p{page_num:02d}.json"
+    if out_file.exists():
+        raise FileExistsError(
+            f"Recusado sobrescrever snapshot existente em data/raw/: {out_file.name}"
+        )
+    out_file.write_text(
+        json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return out_file
+
+
 def collect_ofertas_live(
     pages: int = 10,
     delay: float = DEFAULT_PAGE_DELAY_SECONDS,
@@ -123,15 +139,7 @@ def collect_ofertas_live(
 
                 label = f"live_ofertas_p{p:02d}"
                 if save_raw:
-                    target_raw_dir.mkdir(parents=True, exist_ok=True)
-                    out_file = target_raw_dir / f"ofertas_ml_{stamp}_p{p:02d}.json"
-                    if out_file.exists():
-                        raise FileExistsError(
-                            f"Recusado sobrescrever snapshot existente em data/raw/: {out_file.name}"
-                        )
-                    out_file.write_text(
-                        json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8"
-                    )
+                    out_file = save_raw_snapshot(snap, target_raw_dir, stamp, p)
                     label = out_file.name
 
                 if on_page_collected is not None:

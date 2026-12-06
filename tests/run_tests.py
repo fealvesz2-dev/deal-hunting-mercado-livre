@@ -48,6 +48,10 @@ from test_f3_navegacao_paginacao import (  # noqa: E402
     TestF3NavegacaoEPaginacao,
     run_f3_navigation,
 )
+from test_f4_persistencia_raw import (  # noqa: E402
+    TestF4PersistenciaRaw,
+    run_f4_raw_persistence,
+)
 from test_ofertas_navegacao import (  # noqa: E402
     MAX_ORGANIC_PER_PAGE,
     MIN_ORGANIC_PER_PAGE,
@@ -445,6 +449,90 @@ def run_f3_stage(
     return f3_data, result, elapsed
 
 
+def print_f4_report(
+    f4_data: dict[str, Any], result: VisualTestResult, elapsed: float
+) -> None:
+    """Exibe relatorio visual da Feature 4 (Persistencia Imutavel em data/raw/)."""
+    passed = result.testsRun - len(result.failures) - len(result.errors)
+    overall_status = "APROVADO" if result.wasSuccessful() else "REPROVADO"
+    payload = f4_data["payload"]
+    imm = payload.get("immutability", {})
+
+    print()
+    print_line("=")
+    print("  FEATURE 4 (F4) - PERSISTENCIA IMUTAVEL EM DATA/RAW")
+    print_line("=")
+    print(
+        f"  Status F4    : [{overall_status}]  "
+        f"({passed}/{result.testsRun} testes aprovados em {elapsed:.2f}s)"
+    )
+    print(f"  Origem       : {payload.get('source')} (save_raw={payload.get('save_raw_used')})")
+    print(f"  Artefato     : {f4_data['artifact_path']}")
+    print_line("-")
+
+    print("\n[CHECKLIST F4]")
+    for rec in result.records:
+        tag = "[OK]   " if rec["status"] == "OK" else f"[{rec['status']}]"
+        print(f"  {tag} {rec['name']}")
+        if rec["doc"]:
+            print(f"           -> {rec['doc']}")
+        if rec["detail"]:
+            print(f"           ! Detalhe: {rec['detail']}")
+
+    print("\n[ARQUIVOS VALIDADOS (F4)]")
+    print("  +-----+----------------------------------------+-------+------------+---------+")
+    print("  | Pag | Arquivo                                | Cards | Tam (KB)   | Status  |")
+    print("  +-----+----------------------------------------+-------+------------+---------+")
+    for item in payload.get("files_validated", []):
+        fname = str(item.get("filename") or "")
+        if len(fname) > 38:
+            fname = fname[:35] + "..."
+        kb = int(item.get("size_bytes", 0)) / 1024.0
+        st = "OK" if item.get("cards_reloaded") == item.get("cards_expected") else "REVISAR"
+        print(
+            f"  | {int(item.get('pagina', 0)):>3} | {fname:<38} | "
+            f"{int(item.get('cards_reloaded', 0)):>5} | {kb:>10.1f} | {st:<7} |"
+        )
+    print("  +-----+----------------------------------------+-------+------------+---------+")
+
+    print("\n[IMUTABILIDADE]")
+    print(f"  Sobrescrita bloqueada (FileExistsError) : {imm.get('overwrite_blocked')}")
+    print(f"  SHA-256 preservado apos tentativa       : {imm.get('sha256_preserved')}")
+    print(f"  Alvo de sonda                           : {imm.get('target_file')}")
+    print("\n[CONFERENCIA MANUAL RAPIDA (F4)]")
+    print("  1. Confirme em `data/raw/` que nenhum snapshot real foi sobrescrito ou alterado.")
+    print("  2. Inspecione o artefato F4 acima para conferir `files_validated` e `sha256_preserved`.")
+    print_line("=")
+
+
+def run_f4_stage(
+    existing_snapshots: list[tuple[str, dict[str, Any]]] | None = None,
+    save_raw_used: bool = False,
+) -> tuple[dict[str, Any], VisualTestResult, float] | None:
+    """Executa F4 (isolado offline ou sobre snapshots da cascata F3)."""
+    t0 = time.perf_counter()
+    try:
+        f4_data = run_f4_raw_persistence(
+            existing_snapshots=existing_snapshots,
+            save_raw_used=save_raw_used,
+        )
+    except Exception as exc:
+        print()
+        print_line("=")
+        print("  TESTE F4 (PERSISTENCIA RAW) [ERRO]")
+        print_line("=")
+        print(f"  Erro: {exc}")
+        print_line("=")
+        return None
+
+    TestF4PersistenciaRaw.LIVE_F4_RESULT = f4_data
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestF4PersistenciaRaw)
+    result = VisualTestResult()
+    suite.run(result)
+    elapsed = time.perf_counter() - t0
+    return f4_data, result, elapsed
+
+
 def run_f1_validation_from_session(
     telemetry: dict[str, Any], first_snapshot: dict[str, Any]
 ) -> tuple[dict[str, Any], VisualTestResult, float]:
@@ -538,13 +626,13 @@ def main() -> int:
     )
     parser.add_argument(
         "--feature",
-        choices=["f1", "f2", "f3"],
+        choices=["f1", "f2", "f3", "f4"],
         default=None,
         help="Executa apenas a feature especificada de forma isolada.",
     )
     parser.add_argument(
         "--upto",
-        choices=["f1", "f2", "f3"],
+        choices=["f1", "f2", "f3", "f4"],
         default=None,
         help="Executa a cascata de testes desde F1 ate a feature especificada.",
     )
@@ -652,9 +740,45 @@ def main() -> int:
         print_f3_report(*f3_outcome)
         return 0
 
+    if args.feature == "f4":
+        print("\n[F4] Executando Feature 4 isolada (offline): Persistencia Imutavel em data/raw/...")
+        f4_outcome = run_f4_stage(existing_snapshots=None, save_raw_used=False)
+        if f4_outcome is None:
+            return 1
+        f4_data, f4_result, f4_elapsed = f4_outcome
+        print_f4_report(f4_data, f4_result, f4_elapsed)
+        return 0 if f4_result.wasSuccessful() else 1
+
+    if args.upto == "f4":
+        cascade_out = run_shared_f1_to_f3_cascade(
+            pages=args.pages, delay=args.delay, save_raw=args.save_raw
+        )
+        if cascade_out is None:
+            return 1
+        f1_outcome, f2_outcome, f3_outcome = cascade_out
+        f3_data = f3_outcome[0]
+
+        print("[CASCATA 4/4 - F4] F1..F3 aprovadas. Validando Persistencia Imutavel...")
+        f4_outcome = run_f4_stage(
+            existing_snapshots=f3_data["snapshots"],
+            save_raw_used=args.save_raw,
+        )
+        if f4_outcome is None:
+            print_f1_report(*f1_outcome)
+            print_f2_report(*f2_outcome)
+            print_f3_report(*f3_outcome)
+            return 1
+        f4_data, f4_result, f4_elapsed = f4_outcome
+        print_f1_report(*f1_outcome)
+        print_f2_report(*f2_outcome)
+        print_f3_report(*f3_outcome)
+        print_f4_report(f4_data, f4_result, f4_elapsed)
+        return 0 if f4_result.wasSuccessful() else 1
+
     f1_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
     f2_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
     f3_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
+    f4_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
 
     if args.offline:
         batch_paths = discover_latest_batch()
@@ -673,7 +797,25 @@ def main() -> int:
         f1_summary, f2_summary, f3_summary = cascade_out
         f3_data = f3_summary[0]
 
-        print("\n[CASCATA 4/4 - /OFERTAS] Reaproveitando snapshots da sessao unica para validacao de abrangencia e amostra...")
+        print("[CASCATA 4/5 - F4] F1..F3 aprovadas. Validando Persistencia Imutavel...")
+        f4_summary = run_f4_stage(
+            existing_snapshots=f3_data["snapshots"],
+            save_raw_used=args.save_raw,
+        )
+        if f4_summary is None:
+            print_f1_report(*f1_summary)
+            print_f2_report(*f2_summary)
+            print_f3_report(*f3_summary)
+            return 1
+        if not f4_summary[1].wasSuccessful():
+            print_f1_report(*f1_summary)
+            print_f2_report(*f2_summary)
+            print_f3_report(*f3_summary)
+            print_f4_report(*f4_summary)
+            print("\n[CASCATA INTERROMPIDA] Validacao de /OFERTAS pulada porque a Feature 4 falhou (fail-fast).")
+            return 1
+
+        print("\n[CASCATA 5/5 - /OFERTAS] Reaproveitando snapshots da sessao unica para validacao de abrangencia e amostra...")
         snapshots = f3_data["snapshots"]
         mode_label = f3_data["mode_label"]
         TestOfertasNavegacaoEAbrangencia.LIVE_SNAPSHOTS = snapshots
@@ -691,6 +833,8 @@ def main() -> int:
         print_f2_report(*f2_summary)
     if f3_summary is not None:
         print_f3_report(*f3_summary)
+    if f4_summary is not None:
+        print_f4_report(*f4_summary)
 
     passed = result.testsRun - len(result.failures) - len(result.errors)
     overall_status = "APROVADO" if result.wasSuccessful() else "REPROVADO"
