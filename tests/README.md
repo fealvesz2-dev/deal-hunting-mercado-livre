@@ -173,9 +173,9 @@ Revalidar offline o lote mais recente já salvo em `data/raw/` (sem abrir o Chro
 python tests/run_tests.py --offline
 ```
 
-Executar o runner padrão do Python (`unittest` offline sobre o último lote):
+Executar apenas os módulos offline diretamente via `unittest` (sem abrir o Chrome; note que `unittest discover -s tests` incluiria `F1..F3`, que disparam sondagem ao vivo):
 ```powershell
-python -m unittest discover -s tests -v
+python -m unittest tests/test_f4_persistencia_raw.py tests/test_f5_processamento_csv.py tests/test_f6_e2e_auditoria.py tests/test_f7_retry_degradada.py tests/test_ofertas_navegacao.py -v
 ```
 
 ---
