@@ -34,4 +34,5 @@ class CascadeContext:
 
     f1_result: dict[str, Any] | None = None
     f2_result: dict[str, Any] | None = None
+    f3_result: dict[str, Any] | None = None
     artifact_paths: dict[str, Path] = field(default_factory=dict)

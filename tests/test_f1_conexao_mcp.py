@@ -109,6 +109,36 @@ def run_f1_live_probe() -> dict[str, Any]:
     }
 
 
+def build_f1_result_from_session(
+    telemetry: dict[str, Any], first_snapshot: dict[str, Any]
+) -> dict[str, Any]:
+    """Constroi o artefato e resultado da F1 a partir da telemetria de uma sessao compartilhada."""
+    executed_at = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M%S")
+
+    payload: dict[str, Any] = {
+        "feature": "F1_conexao_mcp_e_sessao_autenticada",
+        "source": "cascade_shared_session",
+        "executed_at": executed_at,
+        "target_url": telemetry.get("target_url", OFERTAS_URL),
+        "tools": telemetry.get("tools", []),
+        "page_id": telemetry.get("page_id"),
+        "tab_closed": bool(telemetry.get("tab_closed")),
+        "blocked": bool(telemetry.get("blocked")),
+        "timings": telemetry.get("timings", {}),
+        "snapshot": first_snapshot,
+    }
+
+    artifact_path = save_test_artifact(
+        "f1", f"f1_conexao_mcp_{stamp}.json", payload
+    )
+
+    return {
+        "payload": payload,
+        "artifact_path": artifact_path,
+    }
+
+
 class TestF1ConexaoMcpESessaoAutenticada(unittest.TestCase):
     """Valida conexao Chrome MCP (--autoConnect), ferramentas, abertura de /ofertas e sessao autenticada."""
 
