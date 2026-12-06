@@ -26,6 +26,7 @@ from process_ofertas import normalize_text, process_snapshots  # noqa: E402
 DEFAULT_PAGE_DELAY_SECONDS = 2.0
 DEFAULT_DEGRADED_RETRIES = 2
 MIN_PIX_ORGANIC_PER_PAGE = 5
+MAX_DYNAMIC_FALLBACK_PAGES = 50
 BLOCKED_URL_MARKERS = (
     "/captcha/",
     "web-risk-verification",
@@ -77,16 +78,76 @@ def is_degraded_pix_page(
     return count_pix_organic_cards(snap) < min_pix_organic
 
 
+def resolve_target_pages(
+    requested_pages: int | None, detected_total: int | None
+) -> tuple[int | None, str, bool]:
+    """Resolve o total planejado de paginas, o modo de paginacao e se houve teto."""
+    if requested_pages is not None and requested_pages < 1:
+        raise ValueError("--pages deve ser >= 1.")
+
+    normalized_detected: int | None = None
+    if (
+        isinstance(detected_total, int)
+        and not isinstance(detected_total, bool)
+        and detected_total >= 1
+    ):
+        normalized_detected = detected_total
+
+    if requested_pages is None:
+        if normalized_detected is not None:
+            return normalized_detected, "dynamic", False
+        return None, "dynamic_fallback", False
+
+    if normalized_detected is not None and requested_pages > normalized_detected:
+        return normalized_detected, "explicit_capped", True
+
+    return requested_pages, "explicit", False
+
+
+def format_pagination_summary(
+    requested_pages: int | None,
+    detected_total: int | None,
+    planned_pages: int | None,
+    pagination_mode: str,
+    was_capped: bool,
+) -> str:
+    """Formata mensagem direta sobre o total de paginas detectadas e quantas serao navegadas."""
+    if detected_total is not None and planned_pages is not None:
+        base = (
+            f"Paginacao /ofertas: {detected_total} paginas disponiveis | "
+            f"Navegando {planned_pages:02d}/{detected_total:02d} paginas"
+        )
+        if was_capped and requested_pages is not None:
+            return f"{base} (solicitado: {requested_pages}, limitado ao total disponivel)."
+        return f"{base}."
+    if planned_pages is not None:
+        return (
+            f"Paginacao /ofertas: total nao detectado | "
+            f"Navegando {planned_pages:02d}/? paginas."
+        )
+    return (
+        f"Paginacao /ofertas: total nao detectado | "
+        f"Navegando modo {pagination_mode} via next_url (teto {MAX_DYNAMIC_FALLBACK_PAGES} paginas)."
+    )
+
+
 def collect_ofertas_live(
-    pages: int = 10,
+    pages: int | None = None,
     delay: float = DEFAULT_PAGE_DELAY_SECONDS,
     save_raw: bool = True,
     raw_dir: Path | None = None,
     on_page_collected: Callable[[int, int, dict[str, Any]], None] | None = None,
+    on_pagination_detected: Callable[
+        [int | None, int | None, int | None, str, bool], None
+    ]
+    | None = None,
     telemetry: dict[str, Any] | None = None,
     max_degraded_retries: int = DEFAULT_DEGRADED_RETRIES,
 ) -> tuple[list[tuple[str, dict[str, Any]]], str]:
     """Abre uma aba dedicada no Chrome local (--autoConnect) e coleta paginas de /ofertas."""
+    if pages is not None and pages < 1:
+        raise ValueError("--pages deve ser >= 1.")
+
     extract_fn = load_extract_script(REPO_ROOT)
     snapshots: list[tuple[str, dict[str, Any]]] = []
     stamp = datetime.datetime.now().strftime("%Y-%m-%d_%H%M")
@@ -98,6 +159,8 @@ def collect_ofertas_live(
     t_new_page_s = 0.0
     t_eval_s = 0.0
     page_timestamps: list[float] = []
+    target_pages: int | None = pages
+    pagination_mode = "explicit" if pages is not None else "dynamic"
 
     if telemetry is not None:
         telemetry.update(
@@ -107,6 +170,14 @@ def collect_ofertas_live(
                 "page_id": None,
                 "tab_closed": False,
                 "blocked": False,
+                "pages_requested": pages,
+                "pagination_mode": pagination_mode,
+                "total_pages_detected": None,
+                "pagination_source": None,
+                "pages_planned": target_pages,
+                "pages_collected": 0,
+                "pages_capped_to_detected": False,
+                "stopped_early_no_next_url": False,
                 "page_intervals_s": [],
                 "degraded_retries_by_page": {},
                 "timings": {},
@@ -127,7 +198,8 @@ def collect_ofertas_live(
 
         keep_tab_open = False
         try:
-            for p in range(1, pages + 1):
+            p = 1
+            while True:
                 target_url = (
                     target_home_url
                     if p == 1
@@ -187,6 +259,40 @@ def collect_ofertas_live(
                         raise AntiBotChallengeError(p, url_now)
                     pix_org = count_pix_organic_cards(snap)
 
+                if p == 1:
+                    raw_detected = meta.get("total_pages_detected")
+                    detected_total = (
+                        raw_detected
+                        if isinstance(raw_detected, int)
+                        and not isinstance(raw_detected, bool)
+                        and raw_detected >= 1
+                        else None
+                    )
+                    pagination_source = meta.get("pagination_source")
+                    target_pages, pagination_mode, was_capped = resolve_target_pages(
+                        pages, detected_total
+                    )
+                    if on_pagination_detected is not None:
+                        on_pagination_detected(
+                            pages,
+                            detected_total,
+                            target_pages,
+                            pagination_mode,
+                            was_capped,
+                        )
+                    elif was_capped:
+                        print(
+                            f"  [AVISO] {format_pagination_summary(pages, detected_total, target_pages, pagination_mode, was_capped)}"
+                        )
+                    if telemetry is not None:
+                        telemetry["total_pages_detected"] = detected_total
+                        telemetry["pagination_source"] = pagination_source
+                        telemetry["pagination_mode"] = pagination_mode
+                        telemetry["pages_planned"] = target_pages
+                        telemetry["pages_capped_to_detected"] = was_capped
+
+                meta["pagination_mode"] = pagination_mode
+                meta["pages_planned"] = target_pages
                 meta["pix_organic_cards"] = pix_org
                 meta["degraded_retries_used"] = retries_used
                 meta["degraded_recovered"] = bool(
@@ -206,10 +312,21 @@ def collect_ofertas_live(
                     out_file = save_raw_snapshot(snap, target_raw_dir, stamp, p)
                     label = out_file.name
 
+                display_total = target_pages if target_pages is not None else p
                 if on_page_collected is not None:
-                    on_page_collected(p, pages, snap)
+                    on_page_collected(p, display_total, snap)
 
                 snapshots.append((label, snap))
+
+                if target_pages is not None and p >= target_pages:
+                    break
+                if target_pages is None and p >= MAX_DYNAMIC_FALLBACK_PAGES:
+                    break
+                if not meta.get("next_url"):
+                    if telemetry is not None:
+                        telemetry["stopped_early_no_next_url"] = True
+                    break
+                p += 1
         finally:
             if not keep_tab_open:
                 try:
@@ -220,6 +337,7 @@ def collect_ofertas_live(
                     pass
 
     if telemetry is not None:
+        telemetry["pages_collected"] = len(snapshots)
         telemetry["page_intervals_s"] = [
             round(page_timestamps[i] - page_timestamps[i - 1], 3)
             for i in range(1, len(page_timestamps))
@@ -231,10 +349,13 @@ def collect_ofertas_live(
             "t_total_s": round(time.perf_counter() - t_start, 3),
         }
 
+    collected_count = len(snapshots)
     mode_label = (
-        f"AO VIVO em /ofertas ({pages} paginas, delay={delay:.1f}s, salvo em data/raw/ofertas_ml_{stamp}_p*.json)"
+        f"AO VIVO em /ofertas ({collected_count} paginas, modo={pagination_mode}, "
+        f"delay={delay:.1f}s, salvo em data/raw/ofertas_ml_{stamp}_p*.json)"
         if save_raw
-        else f"AO VIVO em /ofertas ({pages} paginas, delay={delay:.1f}s, execucao em memoria)"
+        else f"AO VIVO em /ofertas ({collected_count} paginas, modo={pagination_mode}, "
+        f"delay={delay:.1f}s, execucao em memoria)"
     )
     return snapshots, mode_label
 
@@ -261,6 +382,18 @@ def _default_progress(page_num: int, total_pages: int, snap: dict[str, Any]) -> 
     )
 
 
+def _default_pagination_summary(
+    requested_pages: int | None,
+    detected_total: int | None,
+    planned_pages: int | None,
+    pagination_mode: str,
+    was_capped: bool,
+) -> None:
+    print(
+        f"  {format_pagination_summary(requested_pages, detected_total, planned_pages, pagination_mode, was_capped)}\n"
+    )
+
+
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -271,8 +404,8 @@ def main() -> int:
     parser.add_argument(
         "--pages",
         type=int,
-        default=10,
-        help="Numero de paginas de /ofertas a coletar (padrao: 10).",
+        default=None,
+        help="Numero arbitrario de paginas de /ofertas a coletar (padrao: dinamico, todas as paginas disponiveis).",
     )
     parser.add_argument(
         "--delay",
@@ -301,6 +434,9 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    if args.pages is not None and args.pages < 1:
+        parser.error("--pages deve ser >= 1.")
+
     if args.max_retries < 0:
         parser.error("--max-retries deve ser >= 0.")
 
@@ -308,9 +444,10 @@ def main() -> int:
     if args.process and not save_raw:
         parser.error("--process exige salvar os snapshots (nao use com --no-save-raw).")
 
+    pages_label = str(args.pages) if args.pages is not None else "dinamico"
     print(
         f"Conectando ao Chrome local via --autoConnect "
-        f"(pages={args.pages}, delay={args.delay:.1f}s, max_retries={args.max_retries})..."
+        f"(pages={pages_label}, delay={args.delay:.1f}s, max_retries={args.max_retries})..."
     )
     try:
         snapshots, mode_label = collect_ofertas_live(
@@ -318,6 +455,7 @@ def main() -> int:
             delay=args.delay,
             save_raw=save_raw,
             on_page_collected=_default_progress,
+            on_pagination_detected=_default_pagination_summary,
             max_degraded_retries=args.max_retries,
         )
     except AntiBotChallengeError as exc:
