@@ -160,7 +160,18 @@ class TestF3NavegacaoEPaginacao(unittest.TestCase):
                 True,
                 f"Sessao nao autenticada em {label}",
             )
-            if pagina < pages_requested and pagina < 20:
+            raw_detected = meta.get("total_pages_detected")
+            detected_total = (
+                raw_detected
+                if isinstance(raw_detected, int)
+                and not isinstance(raw_detected, bool)
+                and raw_detected >= 1
+                else None
+            )
+            has_more_pages = pagina < pages_requested and (
+                detected_total is None or pagina < detected_total
+            )
+            if has_more_pages:
                 next_url = str(meta.get("next_url") or "")
                 self.assertIn(
                     f"page={pagina + 1}",
