@@ -1,10 +1,10 @@
 # Configuração local do projeto para o Codex
 # Mantenha comentado até decidir ativar MCPs ou gatilhos automáticos.
 
-# --- MCPs (espelho do .agent/mcp.json) ---
-# [mcp_servers.exemplo_filesystem]
-# command = "npx"
-# args = ["-y", "@modelcontextprotocol/server-filesystem", "./docs"]
+# --- MCPs (espelho de .agent/plugins/chrome-devtools/mcp_config.json) ---
+[mcp_servers.chrome_devtools]
+command = "npx"
+args = ["-y", "chrome-devtools-mcp@latest"]
 
 # --- Hooks / Notificações (espelho do .agent/hooks/hooks.json) ---
 # notify = ["echo", "Tarefa concluída pelo Codex"]
