@@ -91,6 +91,22 @@ Executar a cascata **F1 → F2 → F3 → F4** em sessão única de produção:
 python tests/run_tests.py --upto f4
 ```
 
+### Feature 5 (F5): Processamento e Schema CSV (19 Colunas)
+Executar apenas a Feature 5 isolada (offline sobre o último lote de `data/raw/`, gerando CSV isolado em `data/tests/f5/`):
+```powershell
+python tests/run_tests.py --feature f5
+```
+
+Ou via `unittest` diretamente:
+```powershell
+python -m unittest tests/test_f5_processamento_csv.py -v
+```
+
+Executar a cascata **F1 → F2 → F3 → F4 → F5** em sessão única de produção:
+```powershell
+python tests/run_tests.py --upto f5
+```
+
 ### Artefatos de Teste (`data/tests/`)
 Cada execução ao vivo salva o snapshot/relatório bruto da feature no diretório dedicado `data/tests/<feature>/` (ex.: `data/tests/f1/f1_conexao_mcp_YYYY-MM-DD_HHMMSS.json`), sem sobrescrever arquivos existentes e sem poluir `data/raw/`.
 
