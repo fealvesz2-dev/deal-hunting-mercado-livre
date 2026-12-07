@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import json
 import sys
@@ -22,6 +23,7 @@ from mcp_chrome_client import (  # noqa: E402
     load_extract_script,
 )
 from process_ofertas import normalize_text, process_snapshots  # noqa: E402
+from validate_ofertas_pdp import validate_and_process_snapshots  # noqa: E402
 
 DEFAULT_PAGE_DELAY_SECONDS = 2.0
 DEFAULT_DEGRADED_RETRIES = 2
@@ -143,6 +145,8 @@ def collect_ofertas_live(
     | None = None,
     telemetry: dict[str, Any] | None = None,
     max_degraded_retries: int = DEFAULT_DEGRADED_RETRIES,
+    mcp_client: ChromeDevToolsMcpClient | None = None,
+    close_tab_on_exit: bool = True,
 ) -> tuple[list[tuple[str, dict[str, Any]]], str]:
     """Abre uma aba dedicada no Chrome local (--autoConnect) e coleta paginas de /ofertas."""
     if pages is not None and pages < 1:
@@ -185,7 +189,12 @@ def collect_ofertas_live(
         )
 
     t0_connect = time.perf_counter()
-    with ChromeDevToolsMcpClient(auto_connect=True) as client:
+    client_cm: contextlib.AbstractContextManager[ChromeDevToolsMcpClient] = (
+        contextlib.nullcontext(mcp_client)
+        if mcp_client is not None
+        else ChromeDevToolsMcpClient(auto_connect=True)
+    )
+    with client_cm as client:
         t_connect_s = round(time.perf_counter() - t0_connect, 3)
         if telemetry is not None:
             telemetry["tools"] = client.list_tools()
@@ -197,6 +206,7 @@ def collect_ofertas_live(
             telemetry["page_id"] = page_id
 
         keep_tab_open = False
+        collection_succeeded = False
         try:
             p = 1
             while True:
@@ -327,8 +337,12 @@ def collect_ofertas_live(
                         telemetry["stopped_early_no_next_url"] = True
                     break
                 p += 1
+            collection_succeeded = True
         finally:
-            if not keep_tab_open:
+            should_keep_open = keep_tab_open or (
+                not close_tab_on_exit and collection_succeeded
+            )
+            if not should_keep_open:
                 try:
                     client.close_page(page_id)
                     if telemetry is not None:
@@ -421,7 +435,18 @@ def main() -> int:
     parser.add_argument(
         "--process",
         action="store_true",
-        help="Processa os snapshots salvos gerando CSV em data/processed/.",
+        help="Valida/corrige os anuncios na pagina do produto (PDP) e gera o CSV final em data/processed/.",
+    )
+    parser.add_argument(
+        "--no-validate-pdp",
+        action="store_true",
+        help="Com --process, gera o CSV direto de data/raw/ sem visitar as paginas de produto.",
+    )
+    parser.add_argument(
+        "--pdp-limit",
+        type=int,
+        default=None,
+        help="Com --process, limita a validacao PDP aos primeiros N anuncios unicos (padrao: todos).",
     )
     parser.add_argument(
         "--max-retries",
@@ -437,6 +462,9 @@ def main() -> int:
     if args.pages is not None and args.pages < 1:
         parser.error("--pages deve ser >= 1.")
 
+    if args.pdp_limit is not None and args.pdp_limit < 1:
+        parser.error("--pdp-limit deve ser >= 1.")
+
     if args.max_retries < 0:
         parser.error("--max-retries deve ser >= 0.")
 
@@ -449,6 +477,75 @@ def main() -> int:
         f"Conectando ao Chrome local via --autoConnect "
         f"(pages={pages_label}, delay={args.delay:.1f}s, max_retries={args.max_retries})..."
     )
+    use_shared_pdp_session = bool(args.process and not args.no_validate_pdp)
+
+    if use_shared_pdp_session:
+        try:
+            with ChromeDevToolsMcpClient(auto_connect=True) as shared_client:
+                telemetry: dict[str, Any] = {}
+                handoff_completed = False
+                try:
+                    snapshots, mode_label = collect_ofertas_live(
+                        pages=args.pages,
+                        delay=args.delay,
+                        save_raw=save_raw,
+                        on_page_collected=_default_progress,
+                        on_pagination_detected=_default_pagination_summary,
+                        telemetry=telemetry,
+                        max_degraded_retries=args.max_retries,
+                        mcp_client=shared_client,
+                        close_tab_on_exit=False,
+                    )
+                    print(f"\nColeta concluida: {mode_label}")
+                    raw_files = [
+                        REPO_ROOT / "data" / "raw" / label for label, _ in snapshots
+                    ]
+                    stamp = raw_files[0].name.replace("ofertas_ml_", "")[:15]
+                    out_csv = (
+                        REPO_ROOT / "data" / "processed" / f"ofertas_ml_{stamp}.csv"
+                    )
+                    raw_page_id = telemetry.get("page_id")
+                    shared_page_id = (
+                        raw_page_id
+                        if isinstance(raw_page_id, int)
+                        and not isinstance(raw_page_id, bool)
+                        else None
+                    )
+                    handoff_completed = True
+                    return validate_and_process_snapshots(
+                        input_paths=raw_files,
+                        output_path=out_csv,
+                        delay=args.delay,
+                        limit=args.pdp_limit,
+                        mcp_client=shared_client,
+                        page_id=shared_page_id,
+                    )
+                finally:
+                    if (
+                        not handoff_completed
+                        and not telemetry.get("blocked")
+                        and not telemetry.get("tab_closed")
+                    ):
+                        orphan_page_id = telemetry.get("page_id")
+                        if isinstance(orphan_page_id, int) and not isinstance(
+                            orphan_page_id, bool
+                        ):
+                            try:
+                                shared_client.close_page(orphan_page_id)
+                            except Exception:
+                                pass
+        except AntiBotChallengeError as exc:
+            print(f"\n[BLOQUEADO] {exc}")
+            if exc.is_logged_in:
+                print(
+                    "Sessao autenticada (/logged), mas o Mercado Livre solicitou verificacao humana."
+                )
+            print("A aba foi mantida aberta no Chrome para verificacao manual.")
+            return 1
+        except Exception as exc:
+            print(f"\n[ERRO] {exc}")
+            return 1
+
     try:
         snapshots, mode_label = collect_ofertas_live(
             pages=args.pages,
@@ -473,7 +570,9 @@ def main() -> int:
         raw_files = [REPO_ROOT / "data" / "raw" / label for label, _ in snapshots]
         stamp = raw_files[0].name.replace("ofertas_ml_", "")[:15]
         out_csv = REPO_ROOT / "data" / "processed" / f"ofertas_ml_{stamp}.csv"
-        return process_snapshots(raw_files, out_csv, sample_per_page=0, random_sample=5)
+        return process_snapshots(
+            raw_files, out_csv, sample_per_page=0, random_sample=5
+        )
     return 0
 
 
