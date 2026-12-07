@@ -10,7 +10,7 @@ Automação da pesquisa, extração e estruturação de ofertas da página ofici
 
 ## Estrutura do Repositório
 
-- `scripts/`: coletor ao vivo (`collect_ofertas.py`), cliente MCP (`mcp_chrome_client.py`), extrator DOM (`extract_poly_cards.js`) e processador offline (`process_ofertas.py`)
+- `scripts/`: coletor ao vivo (`collect_ofertas.py`), cliente MCP (`mcp_chrome_client.py`), extratores DOM (`extract_poly_cards.js` e `extract_product_page.js`), validador/corretor na página do produto (`validate_ofertas_pdp.py`) e processador offline (`process_ofertas.py`)
 - `tests/`: suíte modular em cascata *fail-fast* (`F1 → F8`) e runner visual (`run_tests.py`) — ver [tests/README.md](tests/README.md)
 - `docs/`: especificação do schema de 19 colunas ([docs/SCHEMA_DADOS.md](docs/SCHEMA_DADOS.md)) e estado atual do projeto ([docs/CONTEXT.md](docs/CONTEXT.md))
 - `data/raw/`: snapshots JSON brutos por página (**imutáveis**, nunca sobrescritos)
@@ -28,12 +28,19 @@ python scripts/collect_ofertas.py --delay 2.0 --max-retries 2 --process
 - `--pages`: quantidade arbitrária de páginas a coletar (opcional; padrão dinâmico detectando todas as páginas disponíveis em `/ofertas`, com limite automático ao total real quando excedido)
 - `--delay`: pausa em segundos entre páginas (padrão `2.0`)
 - `--max-retries`: tentativas automáticas ao detectar página degradada sem preço `"no Pix"` nos cards orgânicos (padrão `2`; `0` desativa)
-- `--process`: gera automaticamente o CSV em `data/processed/` ao concluir a coleta
+- `--process`: gera automaticamente o CSV em `data/processed/` ao concluir a coleta, validando e corrigindo cada anúncio único na página do produto (PDP) reutilizando a mesma sessão e aba do Chrome
+- `--pdp-limit`: com `--process`, limita a validação PDP aos primeiros `N` anúncios únicos (padrão: todos)
+- `--no-validate-pdp`: com `--process`, gera o CSV diretamente de `data/raw/` sem visitar as páginas de produto
 
-### 2. Processamento offline (JSON bruto → CSV)
+### 2. Processamento e validação a partir de `data/raw/`
 
+- Processamento offline direto (JSON bruto → CSV):
 ```powershell
 python scripts/process_ofertas.py --inputs "data/raw/ofertas_ml_YYYY-MM-DD_HHMM_p*.json" --output "data/processed/ofertas_ml_YYYY-MM-DD_HHMM.csv"
+```
+- Validação e correção avulsa na PDP a partir do lote mais recente em `data/raw/`:
+```powershell
+python scripts/validate_ofertas_pdp.py --limit 10 --delay 2.0
 ```
 
 ### 3. Suíte de testes (`F1 → F8`)
