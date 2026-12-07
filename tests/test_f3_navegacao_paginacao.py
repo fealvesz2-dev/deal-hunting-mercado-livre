@@ -25,6 +25,7 @@ from collect_ofertas import (  # noqa: E402
     DEFAULT_PAGE_DELAY_SECONDS,
     collect_ofertas_live,
 )
+from mcp_chrome_client import ChromeDevToolsMcpClient  # noqa: E402
 from process_ofertas import extract_id_anuncio, normalize_text  # noqa: E402
 
 DEFAULT_F3_PAGES = 5
@@ -37,6 +38,8 @@ def run_f3_navigation(
     delay: float = DEFAULT_PAGE_DELAY_SECONDS,
     save_raw: bool = False,
     on_page_collected: Callable[[int, int, dict[str, Any]], None] | None = None,
+    mcp_client: ChromeDevToolsMcpClient | None = None,
+    close_tab_on_exit: bool = True,
 ) -> dict[str, Any]:
     """Executa o coletor principal em multiplas paginas medindo o ritmo real e salva artefato F3."""
     if pages < 2:
@@ -53,6 +56,8 @@ def run_f3_navigation(
         save_raw=save_raw,
         on_page_collected=on_page_collected,
         telemetry=telemetry,
+        mcp_client=mcp_client,
+        close_tab_on_exit=close_tab_on_exit,
     )
     total_elapsed_s = round(time.perf_counter() - t_start, 3)
 
