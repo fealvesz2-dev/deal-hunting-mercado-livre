@@ -11,11 +11,11 @@ Automação da pesquisa, extração e estruturação de ofertas da página ofici
 ## Estrutura do Repositório
 
 - `scripts/`: coletor ao vivo (`collect_ofertas.py`), cliente MCP (`mcp_chrome_client.py`), extratores DOM (`extract_poly_cards.js` e `extract_product_page.js`), validador/corretor na página do produto (`validate_ofertas_pdp.py`) e processador offline (`process_ofertas.py`)
-- `tests/`: suíte modular em cascata *fail-fast* (`F1 → F8`) e runner visual (`run_tests.py`) — ver [tests/README.md](tests/README.md)
+- `tests/`: suíte modular em cascata *fail-fast* (`F1 → F9`) e runner visual (`run_tests.py`) — ver [tests/README.md](tests/README.md)
 - `docs/`: especificação do schema de 19 colunas ([docs/SCHEMA_DADOS.md](docs/SCHEMA_DADOS.md)) e estado atual do projeto ([docs/CONTEXT.md](docs/CONTEXT.md))
 - `data/raw/`: snapshots JSON brutos por página (**imutáveis**, nunca sobrescritos)
 - `data/processed/`: CSVs processados (`UTF-8-SIG`, delimitador `;`, decimal `.`)
-- `data/tests/`: artefatos isolados gerados pela suíte de testes (`f1/`..`f8/`)
+- `data/tests/`: artefatos isolados gerados pela suíte de testes (`f1/`..`f9/`)
 
 ## Como Executar
 
@@ -43,17 +43,17 @@ python scripts/process_ofertas.py --inputs "data/raw/ofertas_ml_YYYY-MM-DD_HHMM_
 python scripts/validate_ofertas_pdp.py --limit 10 --delay 2.0
 ```
 
-### 3. Suíte de testes (`F1 → F8`)
+### 3. Suíte de testes (`F1 → F9`)
 
-- Cascata completa ao vivo no Chrome (padrão `--pages 5 --delay 2.0`):
+- Cascata completa ao vivo no Chrome em sessão única (padrão `--pages 5 --delay 2.0 --pdp-sample 3`):
   ```powershell
   python tests/run_tests.py
   ```
-- Execução isolada por feature (`f1..f3` ao vivo; `f4..f8` offline):
+- Execução isolada por feature (`f1..f3` ao vivo; `f4..f9` offline):
   ```powershell
-  python tests/run_tests.py --feature f8
+  python tests/run_tests.py --feature f9
   ```
-- Cascata parcial *fail-fast* (`--upto f2` até `--upto f8`):
+- Cascata parcial *fail-fast* (`--upto f2` até `--upto f9`):
   ```powershell
   python tests/run_tests.py --upto f4
   ```

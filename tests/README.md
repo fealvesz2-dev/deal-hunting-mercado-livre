@@ -17,7 +17,7 @@ No terminal (PowerShell), dentro da pasta do projeto:
 python tests/run_tests.py
 ```
 
-O script executa a suíte completa em **cascata fail-fast (F1 → F2 → F3 → F4 → F5 → F6 → F7 → F8)** (iniciando pela **Feature 1: Conexão MCP e Sessão Autenticada**, seguindo pelo coletor principal `scripts/collect_ofertas.py` com `--delay 2.0` e `--pages 5` por padrão, validando extração DOM, navegação, persistência imutável, processamento CSV de 19 colunas, rastreabilidade E2E + detecção de página degradada + auditoria manual, retry automático e descoberta dinâmica de paginação), abre uma aba dedicada no seu Chrome, navega pelas páginas `1` a `5` de `/ofertas` em tempo real, fecha a aba ao concluir e imprime a **comprovação visual completa**:
+O script executa a suíte completa em **cascata fail-fast (F1 → F2 → F3 → F4 → F5 → F6 → F7 → F8 → F9)** (iniciando pela **Feature 1: Conexão MCP e Sessão Autenticada**, seguindo pelo coletor principal `scripts/collect_ofertas.py` com `--delay 2.0`, `--pages 5` e `--pdp-sample 3` por padrão em **sessão única no Chrome**, validando extração DOM, navegação, persistência imutável, processamento CSV de 19 colunas, rastreabilidade E2E + detecção de página degradada + auditoria manual, retry automático, descoberta dinâmica de paginação e validação/correção real na página do produto), abre uma aba dedicada no seu Chrome, navega pelas páginas `1` a `5` de `/ofertas` em tempo real, valida a amostra de anúncios na PDP sem pedir nova permissão, fecha as abas ao concluir e imprime a **comprovação visual completa**:
 1. **Checklist dos testes** (`[OK]` / `[FALHA]`) e tempo de execução por estágio.
 2. **Tabela de abrangência por página** (`Total`, `Organicos`, `Patrocinados`, `Ineditos(Org)`, `Pix(Org)`, `Anti-bot` e `Status`).
 3. **Amostra arbitrária** (`3%` dos cards explorados por padrão, ajustável via `--sample N`) com título, preço e link direto para conferimento manual.
@@ -155,9 +155,25 @@ Ou via `unittest` diretamente:
 python -m unittest tests/test_f8_paginacao_dinamica.py -v
 ```
 
-Executar a cascata completa **F1 → F2 → F3 → F4 → F5 → F6 → F7 → F8** em sessão única de produção (equivalente a `python tests/run_tests.py`):
+Executar a cascata parcial **F1 → F2 → F3 → F4 → F5 → F6 → F7 → F8** em sessão única de produção:
 ```powershell
 python tests/run_tests.py --upto f8
+```
+
+### Feature 9 (F9): Validação e Correção na Página do Produto (PDP)
+Executar apenas a Feature 9 isolada (100% offline/determinística com Node.js e mocks, validando o extrator JS real `extract_product_page.js`, reconciliação e travas de schema, equivalência semântica anti-falso-positivo, pipeline CSV/anti-bot e sessão/aba única de produção, salvando artefato em `data/tests/f9/`):
+```powershell
+python tests/run_tests.py --feature f9
+```
+
+Ou via `unittest` diretamente:
+```powershell
+python -m unittest tests/test_f9_validacao_pdp.py -v
+```
+
+Executar a cascata completa **F1 → F2 → F3 → F4 → F5 → F6 → F7 → F8 → F9** em sessão única real no Chrome (equivalente a `python tests/run_tests.py`, personalizando a amostra PDP ao vivo via `--pdp-sample`):
+```powershell
+python tests/run_tests.py --upto f9 --pdp-sample 3
 ```
 
 ### Artefatos de Teste (`data/tests/`)
@@ -191,7 +207,7 @@ python tests/run_tests.py --offline
 
 Executar apenas os módulos offline diretamente via `unittest` (sem abrir o Chrome; note que `unittest discover -s tests` incluiria `F1..F3`, que disparam sondagem ao vivo):
 ```powershell
-python -m unittest tests/test_f4_persistencia_raw.py tests/test_f5_processamento_csv.py tests/test_f6_e2e_auditoria.py tests/test_f7_retry_degradada.py tests/test_f8_paginacao_dinamica.py tests/test_ofertas_navegacao.py -v
+python -m unittest tests/test_f4_persistencia_raw.py tests/test_f5_processamento_csv.py tests/test_f6_e2e_auditoria.py tests/test_f7_retry_degradada.py tests/test_f8_paginacao_dinamica.py tests/test_f9_validacao_pdp.py tests/test_ofertas_navegacao.py -v
 ```
 
 ---
