@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
 import time
@@ -24,6 +25,7 @@ from collect_ofertas import (  # noqa: E402
     BLOCKED_URL_MARKERS,
     DEFAULT_PAGE_DELAY_SECONDS,
 )
+from mcp_chrome_client import ChromeDevToolsMcpClient  # noqa: E402
 from process_ofertas import (  # noqa: E402
     clean_link_anuncio,
     extract_id_anuncio,
@@ -65,6 +67,11 @@ from test_f7_retry_degradada import (  # noqa: E402
 from test_f8_paginacao_dinamica import (  # noqa: E402
     TestF8PaginacaoDinamica,
     run_f8_pagination_validation,
+)
+from test_f9_validacao_pdp import (  # noqa: E402
+    DEFAULT_LIVE_PDP_SAMPLE,
+    TestF9ValidacaoPdp,
+    run_f9_pdp_validation,
 )
 from test_ofertas_navegacao import (  # noqa: E402
     MAX_ORGANIC_PER_PAGE,
@@ -991,6 +998,113 @@ def run_f8_stage(
     return f8_data, result, elapsed
 
 
+def print_f9_report(
+    f9_data: dict[str, Any], result: VisualTestResult, elapsed: float
+) -> None:
+    """Exibe relatorio visual da Feature 9 (Validacao e Correcao na Pagina do Produto / PDP)."""
+    passed = result.testsRun - len(result.failures) - len(result.errors)
+    overall_status = "APROVADO" if result.wasSuccessful() else "REPROVADO"
+    payload = f9_data["payload"]
+    scenarios = payload.get("scenarios", {})
+    js_dom = scenarios.get("js_dom_fixtures", {}).get("active", {}).get("result", {})
+    div = scenarios.get("reconcile_divergent", {})
+    cents = scenarios.get("reconcile_hidden_cents_only", {})
+    shared = scenarios.get("shared_session_production", {})
+
+    print()
+    print_line("=")
+    print("  FEATURE 9 (F9) - VALIDACAO E CORRECAO NA PAGINA DO PRODUTO (PDP)")
+    print_line("=")
+    print(
+        f"  Status F9    : [{overall_status}]  "
+        f"({passed}/{result.testsRun} testes aprovados em {elapsed:.2f}s)"
+    )
+    print(f"  Origem       : {payload.get('source')}")
+    print(f"  Artefato     : {f9_data['artifact_path']}")
+    print_line("-")
+
+    print("\n[CHECKLIST F9]")
+    for rec in result.records:
+        tag = "[OK]   " if rec["status"] == "OK" else f"[{rec['status']}]"
+        print(f"  {tag} {rec['name']}")
+        if rec["doc"]:
+            print(f"           -> {rec['doc']}")
+        if rec["detail"]:
+            print(f"           ! Detalhe: {rec['detail']}")
+
+    print("\n[CENARIOS DETERMINISTICOS VALIDADOS (F9)]")
+    print(
+        f"  Extrator JS  : offers={len(js_dom.get('pdp', {}).get('buybox_offers', []))} | "
+        f"pix_para={js_dom.get('pdp', {}).get('buybox_offers', [{}])[-1].get('valor_para')} | "
+        f"auth={js_dom.get('meta', {}).get('authenticated')}"
+    )
+    print(
+        f"  Reconciliacao: divergente={div.get('status')} ({len(div.get('changes', []))} campos) | "
+        f"centavos={cents.get('status')} (selo={cents.get('updated', {}).get('selo_oferta')})"
+    )
+    print(
+        f"  Sessao Unica : client_creations={shared.get('client_creations')} | "
+        f"new_page={len(shared.get('new_page_calls', []))} | "
+        f"navs={len(shared.get('navigate_calls', []))} | "
+        f"close={shared.get('close_calls')}"
+    )
+
+    if payload.get("source") == "cascade_live_pdp":
+        live = payload.get("live_pdp") or {}
+        cols_summary = ", ".join(
+            f"{k}={v}" for k, v in sorted((live.get("changes_by_column") or {}).items())
+        ) or "nenhuma divergencia"
+        print("\n[VALIDACAO PDP AO VIVO (SESSAO UNICA)]")
+        print(
+            f"  Resumo       : visitados={live.get('visited')}/{live.get('total_unique')} | "
+            f"integros={live.get('intact')} | corrigidos={live.get('corrected_rows')} | "
+            f"indisponiveis={live.get('unavailable')}"
+        )
+        print(f"  Colunas corr.: {cols_summary}")
+        print(f"  CSV Sonda    : {live.get('output_csv', '-')}")
+        for rec in live.get("corrected_records", []):
+            print(
+                f"  - {rec.get('id_anuncio')} (Pag {rec.get('pagina')} Pos {rec.get('posicao')}): "
+                + "; ".join(
+                    f"{c['campo']}: {c['antes']!r} -> {c['depois']!r}"
+                    for c in rec.get("changes", [])
+                )
+            )
+    print_line("=")
+
+
+def run_f9_stage(
+    live_input_paths: list[Path] | None = None,
+    mcp_client: ChromeDevToolsMcpClient | None = None,
+    pdp_delay: float = DEFAULT_PAGE_DELAY_SECONDS,
+    pdp_sample: int = DEFAULT_LIVE_PDP_SAMPLE,
+) -> tuple[dict[str, Any], VisualTestResult, float] | None:
+    """Executa F9 (cenarios deterministicos e, quando em cascata ao vivo, amostra real de PDPs)."""
+    t0 = time.perf_counter()
+    try:
+        f9_data = run_f9_pdp_validation(
+            live_input_paths=live_input_paths,
+            mcp_client=mcp_client,
+            pdp_delay=pdp_delay,
+            pdp_sample=pdp_sample,
+        )
+    except Exception as exc:
+        print()
+        print_line("=")
+        print("  TESTE F9 (VALIDACAO PDP) [ERRO]")
+        print_line("=")
+        print(f"  Erro: {exc}")
+        print_line("=")
+        return None
+
+    TestF9ValidacaoPdp.LIVE_F9_RESULT = f9_data
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestF9ValidacaoPdp)
+    result = VisualTestResult()
+    suite.run(result)
+    elapsed = time.perf_counter() - t0
+    return f9_data, result, elapsed
+
+
 def run_f1_validation_from_session(
     telemetry: dict[str, Any], first_snapshot: dict[str, Any]
 ) -> tuple[dict[str, Any], VisualTestResult, float]:
@@ -1008,7 +1122,10 @@ def run_f1_validation_from_session(
 
 
 def run_shared_f1_to_f3_cascade(
-    pages: int, delay: float, save_raw: bool
+    pages: int,
+    delay: float,
+    save_raw: bool,
+    mcp_client: ChromeDevToolsMcpClient | None = None,
 ) -> tuple[
     tuple[dict[str, Any], VisualTestResult, float],
     tuple[dict[str, Any], VisualTestResult, float],
@@ -1028,6 +1145,7 @@ def run_shared_f1_to_f3_cascade(
             delay=delay,
             save_raw=save_raw,
             on_page_collected=print_page_progress,
+            mcp_client=mcp_client,
         )
     except AntiBotChallengeError as exc:
         print_antibot_error(exc, stage_label="CASCATA (SESSAO UNICA)")
@@ -1084,13 +1202,13 @@ def main() -> int:
     )
     parser.add_argument(
         "--feature",
-        choices=["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"],
+        choices=["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9"],
         default=None,
         help="Executa apenas a feature especificada de forma isolada.",
     )
     parser.add_argument(
         "--upto",
-        choices=["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8"],
+        choices=["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9"],
         default=None,
         help="Executa a cascata de testes desde F1 ate a feature especificada.",
     )
@@ -1105,6 +1223,12 @@ def main() -> int:
         type=int,
         default=None,
         help="Quantidade de anuncios na amostra arbitraria (padrao: 3%% dos cards explorados).",
+    )
+    parser.add_argument(
+        "--pdp-sample",
+        type=int,
+        default=DEFAULT_LIVE_PDP_SAMPLE,
+        help=f"Quantidade de anuncios reais a validar na PDP ao vivo na cascata F9 (padrao: {DEFAULT_LIVE_PDP_SAMPLE}).",
     )
     parser.add_argument(
         "--delay",
@@ -1128,6 +1252,9 @@ def main() -> int:
         help="Implica --offline usando um padrao glob especifico em data/raw/.",
     )
     args = parser.parse_args()
+
+    if args.pdp_sample < 1:
+        parser.error("--pdp-sample deve ser >= 1.")
 
     if args.glob:
         os.environ["ML_TEST_RAW_GLOB"] = args.glob
@@ -1314,6 +1441,15 @@ def main() -> int:
         print_f8_report(f8_data, f8_result, f8_elapsed)
         return 0 if f8_result.wasSuccessful() else 1
 
+    if args.feature == "f9":
+        print("\n[F9] Executando Feature 9 isolada (offline): Validacao e Correcao na Pagina do Produto (PDP)...")
+        f9_outcome = run_f9_stage(live_input_paths=None, mcp_client=None)
+        if f9_outcome is None:
+            return 1
+        f9_data, f9_result, f9_elapsed = f9_outcome
+        print_f9_report(f9_data, f9_result, f9_elapsed)
+        return 0 if f9_result.wasSuccessful() else 1
+
     f1_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
     f2_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
     f3_summary: tuple[dict[str, Any], VisualTestResult, float] | None = None
@@ -1329,151 +1465,236 @@ def main() -> int:
         )
         TestOfertasNavegacaoEAbrangencia.LIVE_SNAPSHOTS = None
     else:
-        cascade_out = run_shared_f1_to_f3_cascade(
-            pages=args.pages, delay=args.delay, save_raw=args.save_raw
-        )
-        if cascade_out is None:
-            return 1
-        f1_summary, f2_summary, f3_summary = cascade_out
-        f3_data = f3_summary[0]
-
         if args.upto == "f6":
             total_stages = 6
         elif args.upto == "f7":
             total_stages = 7
-        else:
+        elif args.upto == "f8":
             total_stages = 8
-        print(f"[CASCATA 4/{total_stages} - F4] F1..F3 aprovadas. Validando Persistencia Imutavel...")
-        f4_summary = run_f4_stage(
-            existing_snapshots=f3_data["snapshots"],
-            save_raw_used=args.save_raw,
-        )
-        if f4_summary is None:
-            print_f1_report(*f1_summary)
-            print_f2_report(*f2_summary)
-            print_f3_report(*f3_summary)
-            return 1
-        if not f4_summary[1].wasSuccessful():
-            print_f1_report(*f1_summary)
-            print_f2_report(*f2_summary)
-            print_f3_report(*f3_summary)
-            print_f4_report(*f4_summary)
-            if total_stages == 6:
-                skipped_label = "Features 5 e 6"
-            elif total_stages == 7:
-                skipped_label = "Features 5, 6 e 7"
-            else:
-                skipped_label = "Features 5, 6, 7 e 8"
-            print(f"\n[CASCATA INTERROMPIDA] {skipped_label} puladas porque a Feature 4 falhou (fail-fast).")
-            return 1
+        else:
+            total_stages = 9
 
-        f4_inputs = [
-            Path(item["path"])
-            for item in f4_summary[0]["payload"].get("files_validated", [])
-        ]
-        print(f"[CASCATA 5/{total_stages} - F5] F1..F4 aprovadas. Validando Processamento e Schema CSV...")
-        f5_summary = run_f5_stage(input_paths=f4_inputs)
-        if f5_summary is None:
-            print_f1_report(*f1_summary)
-            print_f2_report(*f2_summary)
-            print_f3_report(*f3_summary)
-            print_f4_report(*f4_summary)
-            return 1
-        if not f5_summary[1].wasSuccessful():
-            print_f1_report(*f1_summary)
-            print_f2_report(*f2_summary)
-            print_f3_report(*f3_summary)
-            print_f4_report(*f4_summary)
-            print_f5_report(*f5_summary)
-            if total_stages == 6:
-                skipped_label = "Feature 6 pulada"
-            elif total_stages == 7:
-                skipped_label = "Features 6 e 7 puladas"
-            else:
-                skipped_label = "Features 6, 7 e 8 puladas"
-            print(f"\n[CASCATA INTERROMPIDA] {skipped_label} porque a Feature 5 falhou (fail-fast).")
-            return 1
+        try:
+            mcp_cm: contextlib.AbstractContextManager[ChromeDevToolsMcpClient | None] = (
+                ChromeDevToolsMcpClient(auto_connect=True)
+                if total_stages == 9
+                else contextlib.nullcontext(None)
+            )
+            with mcp_cm as shared_mcp_client:
+                cascade_out = run_shared_f1_to_f3_cascade(
+                    pages=args.pages,
+                    delay=args.delay,
+                    save_raw=args.save_raw,
+                    mcp_client=shared_mcp_client,
+                )
+                if cascade_out is None:
+                    return 1
+                f1_summary, f2_summary, f3_summary = cascade_out
+                f3_data = f3_summary[0]
 
-        print(f"[CASCATA 6/{total_stages} - F6] F1..F5 aprovadas. Validando Fluxo E2E e Auditoria Manual...")
-        f6_summary = run_f6_stage(
-            raw_paths=f4_inputs,
-            csv_path=Path(f5_summary[0]["output_csv"]),
-            sample_count=args.sample,
-        )
-        if args.upto == "f6":
-            print_f1_report(*f1_summary)
-            print_f2_report(*f2_summary)
-            print_f3_report(*f3_summary)
-            print_f4_report(*f4_summary)
-            print_f5_report(*f5_summary)
-            if f6_summary is None:
-                return 1
-            f6_data, f6_result, f6_elapsed = f6_summary
-            print_f6_report(f6_data, f6_result, f6_elapsed)
-            return 0 if f6_result.wasSuccessful() else 1
+                print(
+                    f"[CASCATA 4/{total_stages} - F4] F1..F3 aprovadas. Validando Persistencia Imutavel..."
+                )
+                f4_summary = run_f4_stage(
+                    existing_snapshots=f3_data["snapshots"],
+                    save_raw_used=args.save_raw,
+                )
+                if f4_summary is None:
+                    print_f1_report(*f1_summary)
+                    print_f2_report(*f2_summary)
+                    print_f3_report(*f3_summary)
+                    return 1
+                if not f4_summary[1].wasSuccessful():
+                    print_f1_report(*f1_summary)
+                    print_f2_report(*f2_summary)
+                    print_f3_report(*f3_summary)
+                    print_f4_report(*f4_summary)
+                    if total_stages == 6:
+                        skipped_label = "Features 5 e 6"
+                    elif total_stages == 7:
+                        skipped_label = "Features 5, 6 e 7"
+                    elif total_stages == 8:
+                        skipped_label = "Features 5, 6, 7 e 8"
+                    else:
+                        skipped_label = "Features 5, 6, 7, 8 e 9"
+                    print(
+                        f"\n[CASCATA INTERROMPIDA] {skipped_label} puladas porque a Feature 4 falhou (fail-fast)."
+                    )
+                    return 1
 
-        if f6_summary is None or not f6_summary[1].wasSuccessful():
-            print_f1_report(*f1_summary)
-            print_f2_report(*f2_summary)
-            print_f3_report(*f3_summary)
-            print_f4_report(*f4_summary)
-            print_f5_report(*f5_summary)
-            if f6_summary is not None:
+                f4_inputs = [
+                    Path(item["path"])
+                    for item in f4_summary[0]["payload"].get("files_validated", [])
+                ]
+                print(
+                    f"[CASCATA 5/{total_stages} - F5] F1..F4 aprovadas. Validando Processamento e Schema CSV..."
+                )
+                f5_summary = run_f5_stage(input_paths=f4_inputs)
+                if f5_summary is None:
+                    print_f1_report(*f1_summary)
+                    print_f2_report(*f2_summary)
+                    print_f3_report(*f3_summary)
+                    print_f4_report(*f4_summary)
+                    return 1
+                if not f5_summary[1].wasSuccessful():
+                    print_f1_report(*f1_summary)
+                    print_f2_report(*f2_summary)
+                    print_f3_report(*f3_summary)
+                    print_f4_report(*f4_summary)
+                    print_f5_report(*f5_summary)
+                    if total_stages == 6:
+                        skipped_label = "Feature 6 pulada"
+                    elif total_stages == 7:
+                        skipped_label = "Features 6 e 7 puladas"
+                    elif total_stages == 8:
+                        skipped_label = "Features 6, 7 e 8 puladas"
+                    else:
+                        skipped_label = "Features 6, 7, 8 e 9 puladas"
+                    print(
+                        f"\n[CASCATA INTERROMPIDA] {skipped_label} porque a Feature 5 falhou (fail-fast)."
+                    )
+                    return 1
+
+                print(
+                    f"[CASCATA 6/{total_stages} - F6] F1..F5 aprovadas. Validando Fluxo E2E e Auditoria Manual..."
+                )
+                f6_summary = run_f6_stage(
+                    raw_paths=f4_inputs,
+                    csv_path=Path(f5_summary[0]["output_csv"]),
+                    sample_count=args.sample,
+                )
+                if args.upto == "f6":
+                    print_f1_report(*f1_summary)
+                    print_f2_report(*f2_summary)
+                    print_f3_report(*f3_summary)
+                    print_f4_report(*f4_summary)
+                    print_f5_report(*f5_summary)
+                    if f6_summary is None:
+                        return 1
+                    f6_data, f6_result, f6_elapsed = f6_summary
+                    print_f6_report(f6_data, f6_result, f6_elapsed)
+                    return 0 if f6_result.wasSuccessful() else 1
+
+                if f6_summary is None or not f6_summary[1].wasSuccessful():
+                    print_f1_report(*f1_summary)
+                    print_f2_report(*f2_summary)
+                    print_f3_report(*f3_summary)
+                    print_f4_report(*f4_summary)
+                    print_f5_report(*f5_summary)
+                    if f6_summary is not None:
+                        print_f6_report(*f6_summary)
+                    if total_stages == 7:
+                        skipped_label = "Feature 7 pulada"
+                    elif total_stages == 8:
+                        skipped_label = "Features 7 e 8 puladas"
+                    else:
+                        skipped_label = "Features 7, 8 e 9 puladas"
+                    print(
+                        f"\n[CASCATA INTERROMPIDA] {skipped_label} porque a Feature 6 falhou (fail-fast)."
+                    )
+                    return 1
+
+                print(
+                    f"[CASCATA 7/{total_stages} - F7] F1..F6 aprovadas. Validando Retry Automatico de Paginas Degradadas..."
+                )
+                f7_summary = run_f7_stage(
+                    live_retries_by_page=f3_data.get("telemetry", {}).get(
+                        "degraded_retries_by_page", {}
+                    )
+                )
+                if args.upto == "f7":
+                    print_f1_report(*f1_summary)
+                    print_f2_report(*f2_summary)
+                    print_f3_report(*f3_summary)
+                    print_f4_report(*f4_summary)
+                    print_f5_report(*f5_summary)
+                    print_f6_report(*f6_summary)
+                    if f7_summary is None:
+                        return 1
+                    f7_data, f7_result, f7_elapsed = f7_summary
+                    print_f7_report(f7_data, f7_result, f7_elapsed)
+                    return 0 if f7_result.wasSuccessful() else 1
+
+                if f7_summary is None or not f7_summary[1].wasSuccessful():
+                    print_f1_report(*f1_summary)
+                    print_f2_report(*f2_summary)
+                    print_f3_report(*f3_summary)
+                    print_f4_report(*f4_summary)
+                    print_f5_report(*f5_summary)
+                    print_f6_report(*f6_summary)
+                    if f7_summary is not None:
+                        print_f7_report(*f7_summary)
+                    skipped_label = (
+                        "Feature 8 pulada"
+                        if total_stages == 8
+                        else "Features 8 e 9 puladas"
+                    )
+                    print(
+                        f"\n[CASCATA INTERROMPIDA] {skipped_label} porque a Feature 7 falhou (fail-fast)."
+                    )
+                    return 1
+
+                print(
+                    f"[CASCATA 8/{total_stages} - F8] F1..F7 aprovadas. Validando Descoberta Dinamica de Paginacao..."
+                )
+                f8_summary = run_f8_stage(
+                    live_telemetry=f3_data.get("telemetry"),
+                    live_first_snapshot=f3_data["snapshots"][0][1],
+                )
+                if args.upto == "f8":
+                    print_f1_report(*f1_summary)
+                    print_f2_report(*f2_summary)
+                    print_f3_report(*f3_summary)
+                    print_f4_report(*f4_summary)
+                    print_f5_report(*f5_summary)
+                    print_f6_report(*f6_summary)
+                    print_f7_report(*f7_summary)
+                    if f8_summary is None:
+                        return 1
+                    f8_data, f8_result, f8_elapsed = f8_summary
+                    print_f8_report(f8_data, f8_result, f8_elapsed)
+                    return 0 if f8_result.wasSuccessful() else 1
+
+                if f8_summary is None or not f8_summary[1].wasSuccessful():
+                    print_f1_report(*f1_summary)
+                    print_f2_report(*f2_summary)
+                    print_f3_report(*f3_summary)
+                    print_f4_report(*f4_summary)
+                    print_f5_report(*f5_summary)
+                    print_f6_report(*f6_summary)
+                    print_f7_report(*f7_summary)
+                    if f8_summary is not None:
+                        print_f8_report(*f8_summary)
+                    print(
+                        "\n[CASCATA INTERROMPIDA] Feature 9 pulada porque a Feature 8 falhou (fail-fast)."
+                    )
+                    return 1
+
+                print(
+                    f"[CASCATA 9/{total_stages} - F9] F1..F8 aprovadas. Validando e Corrigindo Amostra Real na PDP (Sessao Unica)..."
+                )
+                f9_summary = run_f9_stage(
+                    live_input_paths=f4_inputs,
+                    mcp_client=shared_mcp_client,
+                    pdp_delay=args.delay,
+                    pdp_sample=args.pdp_sample,
+                )
+                print_f1_report(*f1_summary)
+                print_f2_report(*f2_summary)
+                print_f3_report(*f3_summary)
+                print_f4_report(*f4_summary)
+                print_f5_report(*f5_summary)
                 print_f6_report(*f6_summary)
-            skipped_label = (
-                "Feature 7 pulada" if total_stages == 7 else "Features 7 e 8 puladas"
-            )
-            print(f"\n[CASCATA INTERROMPIDA] {skipped_label} porque a Feature 6 falhou (fail-fast).")
-            return 1
-
-        print(f"[CASCATA 7/{total_stages} - F7] F1..F6 aprovadas. Validando Retry Automatico de Paginas Degradadas...")
-        f7_summary = run_f7_stage(
-            live_retries_by_page=f3_data.get("telemetry", {}).get(
-                "degraded_retries_by_page", {}
-            )
-        )
-        if args.upto == "f7":
-            print_f1_report(*f1_summary)
-            print_f2_report(*f2_summary)
-            print_f3_report(*f3_summary)
-            print_f4_report(*f4_summary)
-            print_f5_report(*f5_summary)
-            print_f6_report(*f6_summary)
-            if f7_summary is None:
-                return 1
-            f7_data, f7_result, f7_elapsed = f7_summary
-            print_f7_report(f7_data, f7_result, f7_elapsed)
-            return 0 if f7_result.wasSuccessful() else 1
-
-        if f7_summary is None or not f7_summary[1].wasSuccessful():
-            print_f1_report(*f1_summary)
-            print_f2_report(*f2_summary)
-            print_f3_report(*f3_summary)
-            print_f4_report(*f4_summary)
-            print_f5_report(*f5_summary)
-            print_f6_report(*f6_summary)
-            if f7_summary is not None:
                 print_f7_report(*f7_summary)
-            print("\n[CASCATA INTERROMPIDA] Feature 8 pulada porque a Feature 7 falhou (fail-fast).")
+                print_f8_report(*f8_summary)
+                if f9_summary is None:
+                    return 1
+                f9_data, f9_result, f9_elapsed = f9_summary
+                print_f9_report(f9_data, f9_result, f9_elapsed)
+                return 0 if f9_result.wasSuccessful() else 1
+        except Exception as exc:
+            print_mcp_connection_error(exc, stage_label="CASCATA (SESSAO UNICA)")
             return 1
-
-        print(f"[CASCATA 8/{total_stages} - F8] F1..F7 aprovadas. Validando Descoberta Dinamica de Paginacao...")
-        f8_summary = run_f8_stage(
-            live_telemetry=f3_data.get("telemetry"),
-            live_first_snapshot=f3_data["snapshots"][0][1],
-        )
-        print_f1_report(*f1_summary)
-        print_f2_report(*f2_summary)
-        print_f3_report(*f3_summary)
-        print_f4_report(*f4_summary)
-        print_f5_report(*f5_summary)
-        print_f6_report(*f6_summary)
-        print_f7_report(*f7_summary)
-        if f8_summary is None:
-            return 1
-        f8_data, f8_result, f8_elapsed = f8_summary
-        print_f8_report(f8_data, f8_result, f8_elapsed)
-        return 0 if f8_result.wasSuccessful() else 1
 
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(
         TestOfertasNavegacaoEAbrangencia
